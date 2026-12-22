@@ -50,7 +50,13 @@ _The web player — queue, shuffle, repeat, seek, and keyboard shortcuts._
 - Unified library browsing (artists / albums / playlists) backed by a
   Subsonic/Navidrome server.
 - Gapless-feeling web player with queue, shuffle, repeat, seek, and keyboard
-  shortcuts.
+  shortcuts, plus Play next, a sleep timer, an equalizer and volume
+  normalization.
+- Likes and a Liked Songs page, and followed artists with new-release alerts.
+- Playlists you can share with other people on the server, to view or edit
+  together.
+- Typo-tolerant library search, and browsing by genre, mood and decade.
+- Selectable streaming quality, for slower or metered connections.
 - Live synced lyrics from local LRC files or LRCLIB, with an in-player preview,
   fullscreen view, synchronized scrolling, and click-to-seek.
 - "Search Everywhere" with live per-source streaming (SSE) and library matching
@@ -62,6 +68,8 @@ _The web player — queue, shuffle, repeat, seek, and keyboard shortcuts._
   custom mixes, and Discover Weekly, which downloads new music ahead of time and
   keeps what you add to a playlist (configurable). Optional audio analysis on a
   GPU adds "sounds like" picks; see [sidecar/analysis](sidecar/analysis/README.md).
+- A documented API for native clients, with device logins, library sync and
+  offline play reporting; see [docs/api-clients.md](docs/api-clients.md).
 - Pluggable adapters (library / search / downloader) configured in-app, with a
   first-run setup wizard.
 - Single static binary, SPA embedded; ships as one Docker image (Python3 +
