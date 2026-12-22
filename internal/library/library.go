@@ -84,6 +84,21 @@ type PagedSearcher interface {
 	SearchPage(ctx context.Context, q string, types []core.EntityType, limit, offset int) (core.SearchResults, error)
 }
 
+// AlbumPage asks for one page of the server's album list. Order is one of the
+// Subsonic list types: newest, recent, frequent, alphabeticalByName,
+// alphabeticalByArtist, or byYear, which goes from FromYear to ToYear (down
+// when FromYear is the later one).
+type AlbumPage struct {
+	Order            string
+	Limit, Offset    int
+	FromYear, ToYear int
+}
+
+// AlbumPager is an OPTIONAL capability: page through every album.
+type AlbumPager interface {
+	GetAlbumsPage(ctx context.Context, p AlbumPage) ([]core.Album, error)
+}
+
 // TrackWalker is an OPTIONAL capability: visit every track in the library in
 // batches. The recommendation engine's library index is built from it.
 // Returning an error from batch stops the walk and is returned as-is.

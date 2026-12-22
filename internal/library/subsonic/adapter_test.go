@@ -426,3 +426,31 @@ func TestGetAlbumsBrowse(t *testing.T) {
 		t.Fatalf("albums: %+v", albs)
 	}
 }
+
+func TestGetAlbumsPage_AsksForTheRightPage(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = q.Get("type") + " " + q.Get("size") + " " + q.Get("offset") + " " + q.Get("fromYear") + "-" + q.Get("toYear")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{}}}`))
+	}))
+	defer srv.Close()
+	a := New()
+	if err := a.Init(map[string]any{"url": srv.URL, "username": "u", "password": "p"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		page library.AlbumPage
+		want string
+	}{
+		{library.AlbumPage{}, "newest 50  -"},
+		{library.AlbumPage{Order: "alphabeticalByName", Limit: 100, Offset: 1200}, "alphabeticalByName 100 1200 -"},
+		{library.AlbumPage{Order: "byYear", Limit: 10, FromYear: 1999, ToYear: 1990}, "byYear 10  1999-1990"},
+	} {
+		albs, err := a.GetAlbumsPage(context.Background(), c.page)
+		if err != nil || albs == nil || got != c.want {
+			t.Errorf("%+v: asked %q, got %v %v", c.page, got, albs, err)
+		}
+	}
+}

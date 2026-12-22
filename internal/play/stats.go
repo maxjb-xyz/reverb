@@ -34,6 +34,15 @@ type TopRow struct {
 	AlbumExternalID  string
 	Plays            int
 	MsPlayed         int64
+	LibraryRef
+}
+
+// LibraryRef points a row at the library, where the row's names were found in
+// it. The API fills it in.
+type LibraryRef struct {
+	LibraryAlbumID  string `json:"libraryAlbumId,omitempty"`
+	LibraryArtistID string `json:"libraryArtistId,omitempty"`
+	LibraryCoverID  string `json:"libraryCoverId,omitempty"`
 }
 
 // TimeBucket is one time-bucket in a timeline response.
@@ -60,6 +69,7 @@ type RecentRow struct {
 	Artist    string
 	Album     string
 	PlayedAt  int64
+	LibraryRef
 }
 
 // EntityStats holds aggregate statistics for a single artist or track.

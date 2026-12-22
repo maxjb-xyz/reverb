@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/core"
+	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/play"
 )
 
@@ -47,6 +50,35 @@ func (s *Server) enrichStatsRows(ctx context.Context, rows []play.TopRow, kind s
 		}(&rows[i])
 	}
 	wg.Wait()
+}
+
+// locateRows points rows at the library's own album, artist and cover. Best
+// effort: without a complete index the rows go out without it.
+func (s *Server) locateRows(ctx context.Context, n int, row func(i int) (title, artist, album string, ref *play.LibraryRef), artistCover bool) {
+	if s.deps.LibIndex == nil {
+		return
+	}
+	for i := range n {
+		title, artist, album, ref := row(i)
+		p, err := s.deps.LibIndex.Locate(ctx, title, artist, album)
+		if err != nil {
+			if !errors.Is(err, libindex.ErrNotIndexed) && ctx.Err() == nil {
+				log.Printf("stats: locate rows: %v", err)
+			}
+			return
+		}
+		*ref = play.LibraryRef{LibraryAlbumID: p.AlbumID, LibraryArtistID: p.ArtistID, LibraryCoverID: p.AlbumCoverID}
+		if artistCover && p.ArtistCoverID != "" {
+			ref.LibraryCoverID = p.ArtistCoverID
+		}
+	}
+}
+
+func (s *Server) locateTopRows(ctx context.Context, rows []play.TopRow, kind string) {
+	s.locateRows(ctx, len(rows), func(i int) (string, string, string, *play.LibraryRef) {
+		r := &rows[i]
+		return r.Title, r.Artist, r.Album, &r.LibraryRef
+	}, kind == "artist")
 }
 
 // enrichStatsRow resolves one row's source ids and artwork.
@@ -213,6 +245,7 @@ func (s *Server) handleStatsTopTracks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.locateTopRows(r.Context(), result, "track")
 	s.enrichStatsRows(r.Context(), result, "track")
 	writeJSON(w, http.StatusOK, result)
 }
@@ -234,6 +267,7 @@ func (s *Server) handleStatsTopArtists(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.locateTopRows(r.Context(), result, "artist")
 	s.enrichStatsRows(r.Context(), result, "artist")
 	writeJSON(w, http.StatusOK, result)
 }
@@ -255,6 +289,7 @@ func (s *Server) handleStatsTopAlbums(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.locateTopRows(r.Context(), result, "album")
 	s.enrichStatsRows(r.Context(), result, "album")
 	writeJSON(w, http.StatusOK, result)
 }
@@ -323,6 +358,10 @@ func (s *Server) handleStatsRecent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.locateRows(r.Context(), len(result), func(i int) (string, string, string, *play.LibraryRef) {
+		row := &result[i]
+		return row.Title, row.Artist, row.Album, &row.LibraryRef
+	}, false)
 	writeJSON(w, http.StatusOK, result)
 }
 

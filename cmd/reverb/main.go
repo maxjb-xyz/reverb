@@ -224,7 +224,10 @@ func main() {
 	engineDeezer := deezer.New()
 	_ = engineDeezer.Init(nil)
 	engineLive := engineSources(reloader.servicesProvider(), engineDeezer, engineDeezerOn(st.Q().GetSetting))
-	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{Backend: reloader.libraryIdentity})
+	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{
+		Backend:  reloader.libraryIdentity,
+		OnChange: func() { bus.Publish(events.Event{Topic: libindex.TopicIndexed, Payload: struct{}{}}) },
+	})
 	reloader.onReload = indexSvc.Kick
 	libChanged := make(chan struct{}, 1)
 	{

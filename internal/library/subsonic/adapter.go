@@ -405,15 +405,28 @@ func (a *Adapter) GetArtistsBrowse(ctx context.Context) ([]core.Artist, error) {
 // GetAlbumsBrowse returns albums via Subsonic getAlbumList2 (listType e.g.
 // "newest", "frequent", "recent", "alphabeticalByName"). size defaults to 50.
 func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size int) ([]core.Album, error) {
-	if listType == "" {
-		listType = "newest"
+	return a.GetAlbumsPage(ctx, library.AlbumPage{Order: listType, Limit: size})
+}
+
+// GetAlbumsPage is GetAlbumsBrowse with an offset and year range. Subsonic
+// servers return at most 500 albums a page.
+func (a *Adapter) GetAlbumsPage(ctx context.Context, p library.AlbumPage) ([]core.Album, error) {
+	if p.Order == "" {
+		p.Order = "newest"
 	}
-	if size <= 0 {
-		size = 50
+	if p.Limit <= 0 {
+		p.Limit = 50
 	}
 	params := url.Values{}
-	params.Set("type", listType)
-	params.Set("size", strconv.Itoa(size))
+	params.Set("type", p.Order)
+	params.Set("size", strconv.Itoa(p.Limit))
+	if p.Offset > 0 {
+		params.Set("offset", strconv.Itoa(p.Offset))
+	}
+	if p.Order == "byYear" {
+		params.Set("fromYear", strconv.Itoa(p.FromYear))
+		params.Set("toYear", strconv.Itoa(p.ToYear))
+	}
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getAlbumList2", params, &resp); err != nil {
 		return nil, err

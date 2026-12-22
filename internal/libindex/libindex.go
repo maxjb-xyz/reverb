@@ -37,6 +37,10 @@ type Live func() (library.LibraryAdapter, []search.SearchSource)
 // enabled search source: "off" turns it off, anything else leaves it on.
 const SettingDeezer = "engine_deezer"
 
+// TopicIndexed is published once the index has taken in a change to the
+// library, so lists served from it are worth fetching again.
+const TopicIndexed = "library.indexed"
+
 // ErrNoWalker is returned when the library adapter can't list its tracks.
 var ErrNoWalker = errors.New("libindex: library adapter cannot list tracks")
 
