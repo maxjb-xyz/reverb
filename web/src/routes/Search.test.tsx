@@ -3,6 +3,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Search from './Search'
+import { fakeLibrary } from '../test/fakeLibrary'
 import { engine } from '../lib/playerStore'
 import { useSearch } from '../lib/searchStore'
 import { makeTrack, makeAlbum } from '../test/factories'
@@ -46,10 +47,40 @@ function wrap(ui: React.ReactNode) {
 }
 
 describe('Search (empty query)', () => {
-  it('shows an EmptyState prompt when no query is typed', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the library as tiles when no query is typed', async () => {
+    const lib = fakeLibrary()
+    lib.other = {
+      genres: { genres: Array.from({ length: 23 }, (_, i) => ({ key: `g/${i}`, label: `Genre ${i}`, tracks: 9, albums: 1, coverArtId: 'c' })) },
+      decades: { decades: [{ decade: 1990, tracks: 4, albums: 2, coverArtId: '' }] },
+      moods: { moods: [{ key: 'calm', label: 'Calm', description: 'Soft', tracks: 12, coverArtId: '' }] },
+    }
+    render(wrap(<Search />))
+    expect(screen.getByTestId('browse-skeleton')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '1990s' })).toHaveAttribute('href', '/browse/decade/1990')
+    expect(await screen.findByRole('link', { name: 'Calm' })).toHaveAttribute('href', '/browse/mood/calm')
+    expect(await screen.findByRole('link', { name: 'Genre 3' })).toHaveAttribute('href', '/browse/genre/g%2F3')
+    expect(screen.queryByRole('link', { name: 'Genre 22' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 23 genres' }))
+    expect(screen.getByRole('link', { name: 'Genre 22' })).toBeInTheDocument()
+  })
+
+  it('leaves out moods when there are none', async () => {
+    const lib = fakeLibrary()
+    lib.other = { genres: { genres: [] }, decades: { decades: [{ decade: 1990, tracks: 4, albums: 2, coverArtId: '' }] }, moods: { moods: [] } }
+    render(wrap(<Search />))
+    await screen.findByRole('link', { name: '1990s' })
+    expect(screen.queryByText('Moods')).not.toBeInTheDocument()
+    expect(screen.queryByText('Genres')).not.toBeInTheDocument()
+  })
+
+  it('shows an EmptyState prompt while the library is not indexed', async () => {
+    fakeLibrary().other = { genres: 503, decades: 503, moods: 503 }
+
     render(wrap(<Search />))
     // "Find your music" is the EmptyState title
-    expect(screen.getByText(/find your music/i)).toBeInTheDocument()
+    expect(await screen.findByText(/find your music/i)).toBeInTheDocument()
   })
 })
 

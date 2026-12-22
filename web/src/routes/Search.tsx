@@ -8,6 +8,7 @@ import { postDownload, reqFromResult } from '../lib/downloadApi'
 import { useDownloads } from '../lib/downloadStore'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
+import { BrowseTiles } from '../components/library/BrowseTiles'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -237,13 +238,17 @@ export default function Search() {
 
         <PageHeader title="Search" />
 
-        <div className="py-12">
-          <EmptyState
-            icon="search"
-            title="Find your music"
-            hint="Type an artist, album, or track name to search your library or discover new music everywhere."
-          />
-        </div>
+        <BrowseTiles
+          fallback={
+            <div className="py-12">
+              <EmptyState
+                icon="search"
+                title="Find your music"
+                hint="Type an artist, album, or track name to search your library or discover new music everywhere."
+              />
+            </div>
+          }
+        />
       </div>
     )
   }
