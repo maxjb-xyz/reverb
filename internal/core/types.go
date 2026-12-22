@@ -30,6 +30,17 @@ type Track struct {
 	Suffix      string `json:"suffix"`
 	ContentType string `json:"contentType"`
 	ISRC        string `json:"isrc,omitempty"`
+	// ReplayGain is the loudness data from the file's tags; nil when unknown.
+	ReplayGain *ReplayGain `json:"replayGain,omitempty"`
+}
+
+// ReplayGain is a track's loudness data: gains in dB, peaks linear (1.0 is
+// full scale). Each value is nil when the file doesn't carry it.
+type ReplayGain struct {
+	TrackGain *float64 `json:"trackGain,omitempty"`
+	TrackPeak *float64 `json:"trackPeak,omitempty"`
+	AlbumGain *float64 `json:"albumGain,omitempty"`
+	AlbumPeak *float64 `json:"albumPeak,omitempty"`
 }
 
 type Album struct {
@@ -87,6 +98,9 @@ type StreamHandle struct {
 type ScanStatus struct {
 	Scanning bool `json:"scanning"`
 	Count    int  `json:"count"`
+	// LastScan is when the last scan finished, as the server words it. Empty
+	// when it doesn't say.
+	LastScan string `json:"lastScan,omitempty"`
 }
 
 // CoverArt is an image stream from the adapter. Body must be closed. Not JSON-serialized.

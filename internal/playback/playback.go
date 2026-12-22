@@ -65,7 +65,7 @@ type DeviceInfo struct {
 	Features []string `json:"features,omitempty"`
 }
 
-// FeatureQueueBatch: the device takes "enqueueNext", and "enqueue" with Tracks.
+// FeatureQueueBatch means the device takes "enqueueNext", and "enqueue" with Tracks.
 const FeatureQueueBatch = "queueBatch"
 
 // Track is a queue entry: a library track as the player knows it.

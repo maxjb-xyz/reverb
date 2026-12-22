@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 )
 
@@ -45,6 +46,18 @@ func (s *Server) mixUser(w http.ResponseWriter, r *http.Request) (string, bool) 
 	return cu.ID, true
 }
 
+// fillMixGain adds loudness data to the songs of mixes, which are stored as
+// they were when the mix was made.
+func (s *Server) fillMixGain(r *http.Request, list ...mixes.Mix) {
+	var tracks []*core.Track
+	for _, m := range list {
+		for _, it := range m.Items {
+			tracks = append(tracks, it.Track)
+		}
+	}
+	s.fillReplayGain(r.Context(), tracks)
+}
+
 // handleListMixes serves GET /api/v1/mixes: the session user's daily mixes
 // (rebuilt each day from their taste) and custom mixes, with their songs.
 func (s *Server) handleListMixes(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +70,7 @@ func (s *Server) handleListMixes(w http.ResponseWriter, r *http.Request) {
 		writeMixErr(w, err)
 		return
 	}
+	s.fillMixGain(r, list...)
 	writeJSON(w, http.StatusOK, map[string]any{"mixes": list})
 }
 
@@ -72,6 +86,7 @@ func (s *Server) handleRebuildDailyMixes(w http.ResponseWriter, r *http.Request)
 		writeMixErr(w, err)
 		return
 	}
+	s.fillMixGain(r, list...)
 	writeJSON(w, http.StatusOK, map[string]any{"mixes": list})
 }
 
@@ -86,6 +101,7 @@ func (s *Server) handleGetMix(w http.ResponseWriter, r *http.Request) {
 		writeMixErr(w, err)
 		return
 	}
+	s.fillMixGain(r, m)
 	writeJSON(w, http.StatusOK, m)
 }
 
@@ -125,6 +141,7 @@ func (s *Server) handleUpdateMix(w http.ResponseWriter, r *http.Request) {
 		writeMixErr(w, err)
 		return
 	}
+	s.fillMixGain(r, m)
 	writeJSON(w, http.StatusOK, m)
 }
 
@@ -139,6 +156,7 @@ func (s *Server) handleRefreshMix(w http.ResponseWriter, r *http.Request) {
 		writeMixErr(w, err)
 		return
 	}
+	s.fillMixGain(r, m)
 	writeJSON(w, http.StatusOK, m)
 }
 

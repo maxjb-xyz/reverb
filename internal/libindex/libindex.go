@@ -1,7 +1,7 @@
-// Package libindex keeps the recommendation engine's local index of the
-// library — every track with its artist, genres, year and added date — and
-// the artist-similarity map ("fans of X also play Y") fetched from external
-// sources such as Deezer. The engine draws candidates from both. The index is
+// Package libindex keeps the local index of the library — every track with its
+// artist, genres, year and added date — which library search, the client
+// change feed and the recommendation engine read, and the artist-similarity map ("fans of X also play Y") fetched from external
+// sources such as Deezer. The index is
 // derived: it is rebuilt from the library adapter, never the source of record.
 package libindex
 
@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +62,17 @@ type Options struct {
 	SimilarLimit int           // similar artists stored per artist (25)
 	Pace         time.Duration // pause between external calls (250 ms; Deezer allows 50 per 5 s)
 	BatchPerRun  int           // artists refreshed per run (500)
+	// TombstoneTTL is how long a deletion stays in the change feed (90 days).
+	// A client away for longer starts over.
+	TombstoneTTL time.Duration
+	// ChangeDelay is the wait after a library change before re-indexing (5 s),
+	// so changes close together share one run.
+	ChangeDelay time.Duration
+	// PollEvery is how often the library is asked whether it was scanned (1 min).
+	PollEvery time.Duration
+	// Backend names the live library; track ids from one backend mean nothing
+	// in another. Nil: there is only ever one.
+	Backend func() string
 }
 
 // Service builds and serves the index.
@@ -80,6 +90,12 @@ type Service struct {
 	running bool
 	lastAt  int64
 	lastErr string
+	// The library is known to have changed staleWant times; the index has
+	// caught up with staleHave of them.
+	staleWant, staleHave int64
+
+	wordsMu sync.Mutex
+	words   *vocabulary
 }
 
 // New constructs a Service over the app database.
@@ -98,6 +114,15 @@ func New(sqldb *sql.DB, live Live, now func() time.Time, opt Options) *Service {
 	if opt.BatchPerRun <= 0 {
 		opt.BatchPerRun = 500
 	}
+	if opt.TombstoneTTL <= 0 {
+		opt.TombstoneTTL = 90 * 24 * time.Hour
+	}
+	if opt.ChangeDelay <= 0 {
+		opt.ChangeDelay = 5 * time.Second
+	}
+	if opt.PollEvery <= 0 {
+		opt.PollEvery = time.Minute
+	}
 	return &Service{sqldb: sqldb, q: db.New(sqldb), live: live, now: now, opt: opt, sleep: sleepCtx, kick: make(chan struct{}, 1)}
 }
 
@@ -108,6 +133,28 @@ func (s *Service) Kick() {
 	case s.kick <- struct{}{}:
 	default:
 	}
+}
+
+// MarkStale records that the library just changed, so the index is behind
+// until the next complete rebuild. Search uses it to stay current.
+func (s *Service) MarkStale() {
+	s.mu.Lock()
+	s.staleWant++
+	s.mu.Unlock()
+}
+
+// Stale reports whether the library is known to be ahead of the index.
+func (s *Service) Stale() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.staleHave < s.staleWant
+}
+
+func (s *Service) backend() string {
+	if s.opt.Backend == nil {
+		return ""
+	}
+	return s.opt.Backend()
 }
 
 // NoPace disables the pause between external calls (tests).
@@ -180,95 +227,6 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	return st, err
 }
 
-// rebuild walks the library and upserts every track under a fresh epoch, then
-// drops tracks the walk didn't see. A failed walk drops nothing.
-func (s *Service) rebuild(ctx context.Context) error {
-	lib, _ := s.live()
-	if lib == nil {
-		return nil // no library configured: nothing to index
-	}
-	walker, ok := lib.(library.TrackWalker)
-	if !ok {
-		return ErrNoWalker
-	}
-	epoch := s.now().UnixNano()
-	seen := 0
-	err := walker.WalkTracks(ctx, func(batch []library.IndexedTrack) error {
-		seen += len(batch)
-		return s.upsertBatch(ctx, batch, epoch)
-	})
-	if err != nil {
-		return fmt.Errorf("libindex: walk library: %w", err)
-	}
-	if seen == 0 {
-		// An empty walk from a library that had tracks is far more likely a
-		// transient server problem than everything being deleted. Keep the index.
-		if c, err := s.q.CountLibraryIndex(ctx); err == nil && c.Tracks > 0 {
-			log.Printf("libindex: library walk returned no tracks; keeping the existing %d-track index", c.Tracks)
-			return nil
-		}
-	}
-	if _, err := s.q.DeleteStaleLibraryTracks(ctx, epoch); err != nil {
-		return err
-	}
-	if err := s.q.DeleteOrphanLibraryTrackGenres(ctx); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.lastAt = s.now().Unix()
-	s.mu.Unlock()
-	log.Printf("libindex: indexed %d library tracks", seen)
-	return nil
-}
-
-func (s *Service) upsertBatch(ctx context.Context, batch []library.IndexedTrack, epoch int64) error {
-	tx, err := s.sqldb.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	for _, t := range batch {
-		if t.ID == "" {
-			continue
-		}
-		if err := q.UpsertLibraryTrack(ctx, db.UpsertLibraryTrackParams{
-			LibraryTrackID: t.ID,
-			Title:          t.Title,
-			Artist:         t.Artist,
-			ArtistKey:      matching.ArtistKey(t.Artist),
-			ArtistID:       t.ArtistID,
-			Album:          t.Album,
-			AlbumID:        t.AlbumID,
-			CoverArtID:     t.CoverArtID,
-			TrackNumber:    int64(t.TrackNumber),
-			DiscNumber:     int64(t.DiscNumber),
-			DurationMs:     int64(t.DurationMs),
-			BitRate:        int64(t.BitRate),
-			Suffix:         t.Suffix,
-			ContentType:    t.ContentType,
-			Isrc:           t.ISRC,
-			Year:           int64(t.Year),
-			Genres:         strings.Join(t.Genres, "; "),
-			AddedAt:        t.AddedAt,
-			Epoch:          epoch,
-		}); err != nil {
-			return err
-		}
-		if err := q.DeleteLibraryTrackGenres(ctx, t.ID); err != nil {
-			return err
-		}
-		for _, g := range t.Genres {
-			if k := matching.GenreKey(g); k != "" {
-				if err := q.InsertLibraryTrackGenre(ctx, db.InsertLibraryTrackGenreParams{LibraryTrackID: t.ID, GenreKey: k}); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return tx.Commit()
-}
-
 // refreshSimilar fetches similar artists for library artists whose entry is
 // missing or stale, for every source that supports it. Returns how many
 // artists were refreshed.
@@ -301,6 +259,9 @@ func (s *Service) refreshSource(ctx context.Context, src SimilarSource) (int, er
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return done, err
+		}
+		if s.Stale() || len(s.kick) > 0 {
+			return done, nil // re-indexing the library comes first; the next run goes on here
 		}
 		if err := s.refreshArtist(ctx, src, row.ArtistKey, row.Name); err != nil {
 			// One artist failing (rate limit, odd name) must not stop the map.
@@ -405,43 +366,77 @@ func (s *Service) Similar(ctx context.Context, artistKey string) ([]SimilarArtis
 	return out, nil
 }
 
-// Start runs the index in the background: once shortly after boot, again
-// (debounced) whenever the library changes, and on a fixed interval so the
-// similarity map keeps filling in. libraryChanged may be nil.
+// scanStamp describes the library's last finished scan; it changes when the
+// library was scanned again. Empty while a scan runs or when unknown.
+func (s *Service) scanStamp(ctx context.Context) string {
+	lib, _ := s.live()
+	if _, ok := lib.(library.TrackWalker); !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := lib.ScanStatus(ctx)
+	if err != nil || st.Scanning {
+		return ""
+	}
+	return fmt.Sprintf("%d %s", st.Count, st.LastScan)
+}
+
+// Start runs the index in the background: once shortly after boot, again soon
+// after the library changes (told through libraryChanged, or noticed because
+// the library was scanned), and on a fixed interval so the similarity map
+// keeps filling in. libraryChanged may be nil.
 func (s *Service) Start(ctx context.Context, libraryChanged <-chan struct{}, initialDelay, interval time.Duration) {
 	go func() {
-		run := func() {
-			if err := s.Run(ctx); err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
-				log.Printf("libindex: %v", err)
-			}
-		}
+		due := time.Now().Add(initialDelay)
 		timer := time.NewTimer(initialDelay)
 		defer timer.Stop()
+		// arm brings the next run forward to d from now. It never puts one off,
+		// so a steady stream of changes can't starve the index.
+		arm := func(d time.Duration) {
+			at := time.Now().Add(d)
+			if !due.IsZero() && due.Before(at) {
+				return
+			}
+			due = at
+			timer.Reset(d)
+		}
+		stamp := ""
+		run := func() {
+			stamp = s.scanStamp(ctx)
+			err := s.Run(ctx)
+			if err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
+				log.Printf("libindex: %v", err)
+			}
+			if err != nil && s.Stale() {
+				arm(time.Minute)
+			}
+		}
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
+		poll := time.NewTicker(s.opt.PollEvery)
+		defer poll.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+				due = time.Time{}
 				run()
 			case <-tick.C:
 				run()
 			case <-s.kick:
 				run()
+			case <-poll.C:
+				if st := s.scanStamp(ctx); st != "" && st != stamp {
+					run()
+				}
 			case _, ok := <-libraryChanged:
 				if !ok {
 					libraryChanged = nil
 					continue
 				}
-				// Debounce bursts of scans (a batch download finishes many jobs).
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(30 * time.Second)
+				arm(s.opt.ChangeDelay)
 			}
 		}
 	}()

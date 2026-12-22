@@ -344,6 +344,7 @@ func (s *Server) routes() {
 			pr.Get("/config/pending-restart", s.handlePendingRestart)
 			pr.Get("/library/status", s.handleLibraryStatus)
 			pr.Get("/library/search", s.handleLibrarySearch)
+			pr.Get("/library/changes", s.handleLibraryChanges)
 			pr.Get("/library/artists", s.handleLibraryArtists)
 			pr.Get("/library/artist/{id}", s.handleLibraryArtist)
 			pr.Get("/library/album/{id}", s.handleLibraryAlbum)
