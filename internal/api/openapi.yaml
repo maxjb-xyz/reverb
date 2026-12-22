@@ -1154,7 +1154,7 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Request" } } }
         "400":
-          description: Malformed body
+          description: Malformed body, or source, externalId or title is missing
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1190,7 +1190,7 @@ paths:
       tags: [requests]
       summary: Ask for several things
       operationId: createRequests
-      description: Needs request.
+      description: An item without source, externalId or title is skipped. Needs request.
       x-required-capabilities: [request]
       requestBody:
         required: true
