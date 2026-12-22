@@ -15,10 +15,14 @@ interface Props {
   onPlay?: (libraryTrackId: string) => void
 }
 
-/** Returns the list of enabled downloader adapter instances, sorted by priority. */
+/**
+ * The enabled downloaders, by priority. Undefined while unknown: only people
+ * who manage the library may see the adapters.
+ */
 function useDownloaders() {
-  const { data } = useAdapters()
-  if (!data) return []
+  const canManage = useAuthStore((s) => s.can('can_manage_library'))
+  const { data } = useAdapters(canManage)
+  if (!data) return undefined
   return data
     .filter((a) => a.type === 'downloader' && a.enabled)
     .sort((a, b) => a.priority - b.priority)
@@ -118,7 +122,8 @@ export function DownloadAction({ result, onPlay }: Props) {
   function handleDownloadClick(e: React.MouseEvent) {
     e.stopPropagation()
     // Always use the highest-priority (first) downloader — chains decide the rest.
-    enqueue(downloaders[0].name)
+    // Without the list, the server picks.
+    enqueue(downloaders?.[0].name)
   }
 
   // ── 1. In library ─────────────────────────────────────────────────────────
@@ -362,7 +367,7 @@ export function DownloadAction({ result, onPlay }: Props) {
   }
 
   // ── 5. No downloaders ─────────────────────────────────────────────────────
-  if (downloaders.length === 0) {
+  if (downloaders?.length === 0) {
     return (
       <Badge kind="disabled">
         <Icon name="dl" className="text-xs" />
