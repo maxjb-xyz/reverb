@@ -16,6 +16,7 @@ import { Toaster } from './ui/Toaster'
 import { Skeleton } from './ui/Skeleton'
 import { STICKY_SLOT_ID } from './ui/PageHero'
 import { pageKey } from '../lib/pageKey'
+import { useScrollMemory } from '../lib/useScrollMemory'
 import { useRealtime } from '../lib/realtimeWiring'
 import { usePlayer, engine } from '../lib/playerStore'
 import { useUI } from '../lib/uiStore'
@@ -102,7 +103,7 @@ export function AppShell() {
     [],
   )
 
-  // A new page starts at the top. Back/forward (POP) leaves the scroll alone.
+  // A new page starts at the top. Back/forward (POP) returns to where it was.
   const location = useLocation()
   const navType = useNavigationType()
   const mainRef = useRef<HTMLElement>(null)
@@ -110,6 +111,7 @@ export function AppShell() {
   useEffect(() => {
     if (navType !== 'POP') mainRef.current?.scrollTo?.({ top: 0 })
   }, [key, navType])
+  useScrollMemory(mainRef, location.key, navType === 'POP')
 
   const current = usePlayer((s) => s.current)
   const rightPanel = useUI((s) => s.rightPanel)

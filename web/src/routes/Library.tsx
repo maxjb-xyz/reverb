@@ -1,30 +1,26 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PageHeader } from '../components/ui/PageHeader'
-import { useNavigate } from 'react-router-dom'
-import { useAlbums, useArtists, useLibraryStatus } from '../lib/libraryApi'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLibraryStatus } from '../lib/libraryApi'
 import { useSyncedPlaylists } from '../lib/syncedPlaylistApi'
 import { Chip, MediaCard, Skeleton, EmptyState, Button, Select, Icon } from '../components/ui'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
+import { AlbumGrid } from '../components/library/AlbumGrid'
+import { PagedList } from '../components/library/PagedList'
+import { SongList } from '../components/library/SongList'
+import { SORTS, sortChoice } from '../lib/browseSort'
+import { useDebouncedValue } from '../lib/useDebouncedValue'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 
-type Filter = 'albums' | 'artists' | 'playlists'
+type Filter = 'albums' | 'artists' | 'playlists' | 'songs'
 
-// Same order as the library rail, so the two never disagree.
+// Same order as the library rail, so the two never disagree. The rail has no songs.
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'playlists', label: 'Playlists' },
   { key: 'albums', label: 'Albums' },
   { key: 'artists', label: 'Artists' },
+  { key: 'songs', label: 'Songs' },
 ]
-
-type AlbumSort = 'newest' | 'title' | 'artist'
-
-const ALBUM_SORTS: { value: AlbumSort; label: string }[] = [
-  { value: 'newest', label: 'Recently added' },
-  { value: 'title', label: 'Title' },
-  { value: 'artist', label: 'Artist' },
-]
-
-const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
 
 /** Shown when the filter box excludes everything (distinct from an empty library). */
 function NoMatches({ query }: { query: string }) {
@@ -51,6 +47,18 @@ function SkeletonGrid({ rounded = 'md' }: { rounded?: 'md' | 'full' }) {
   )
 }
 
+/** What a list says when it has no rows: the filter hides them, or there are none. */
+function Nothing({ query }: { query: string }) {
+  if (query) return <NoMatches query={query} />
+  return (
+    <EmptyState
+      icon="browse"
+      title="Nothing here yet"
+      hint="Download some music to start building your library."
+    />
+  )
+}
+
 /** Distinct error state for a failed library query — separate from the "empty
  *  library" message so an outage never reads as "you have no music". */
 function LibraryError({ onRetry }: { onRetry: () => void }) {
@@ -70,29 +78,39 @@ function LibraryError({ onRetry }: { onRetry: () => void }) {
 
 export default function Library() {
   useDocumentTitle('Library')
-  const [filter, setFilter] = useState<Filter>('albums')
+  // The view, words and order live in the URL, so the back button returns to
+  // the same list.
+  const [params, setParams] = useSearchParams()
+  const filter = FILTERS.find((f) => f.key === params.get('view'))?.key ?? 'albums'
+  const setFilter = (view: Filter) =>
+    setParams((p) => {
+      p.set('view', view)
+      p.delete('sort')
+      return p
+    }, { replace: true })
   const [importOpen, setImportOpen] = useState(false)
   const navigate = useNavigate()
 
-  const albums = useAlbums('newest')
-  const artists = useArtists()
   const syncedPlaylists = useSyncedPlaylists()
   const libStatus = useLibraryStatus()
-  const [query, setQuery] = useState('')
-  const [albumSort, setAlbumSort] = useState<AlbumSort>('newest')
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
+  const words = useDebouncedValue(query.trim(), 250)
+  useEffect(() => {
+    if ((params.get('q') ?? '') === words) return
+    setParams((p) => {
+      if (words) p.set('q', words)
+      else p.delete('q')
+      return p
+    }, { replace: true })
+  }, [words, params, setParams])
+
+  const sorts = filter === 'playlists' ? null : SORTS[filter]
+  const sort = sortChoice(filter === 'playlists' ? 'albums' : filter, params.get('sort'))
+  const browse = { ...sort.filter, q: words }
 
   const q = query.trim().toLowerCase()
   const matches = (...fields: (string | undefined)[]) =>
     q === '' || fields.some((f) => f?.toLowerCase().includes(q))
-
-  const albumList = useMemo(() => {
-    const list = (albums.data ?? []).filter((al) => matches(al.name, al.artist))
-    if (albumSort === 'title') return [...list].sort((a, b) => byText(a.name, b.name))
-    if (albumSort === 'artist') return [...list].sort((a, b) => byText(a.artist, b.artist) || byText(a.name, b.name))
-    return list // API order is newest first
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `matches` only depends on q
-  }, [albums.data, albumSort, q])
-  const artistList = (artists.data ?? []).filter((ar) => matches(ar.name))
   const playlistList = (syncedPlaylists.data ?? []).filter((pl) => matches(pl.name))
 
   return (
@@ -161,79 +179,41 @@ export default function Library() {
               className="w-full min-w-0 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-secondary"
             />
           </label>
-          {filter === 'albums' && (
+          {sorts && (
             <Select
-              label="Sort albums"
-              value={albumSort}
-              options={ALBUM_SORTS}
-              onChange={(v) => setAlbumSort(v as AlbumSort)}
+              label={`Sort ${filter}`}
+              value={sort.value}
+              options={sorts}
+              onChange={(v) => setParams((p) => { p.set('sort', v); return p }, { replace: true })}
             />
           )}
         </div>
       </div>
 
-      {/* Albums grid */}
-      {filter === 'albums' && (
-        <>
-          {albums.isLoading ? (
-            <SkeletonGrid rounded="md" />
-          ) : albums.isError ? (
-            <LibraryError onRetry={() => void albums.refetch()} />
-          ) : (albums.data ?? []).length === 0 ? (
-            <EmptyState
-              icon="browse"
-              title="Nothing here yet"
-              hint="Download some music to start building your library."
+      {filter === 'albums' && <AlbumGrid filter={browse} empty={<Nothing query={words} />} />}
+
+      {filter === 'artists' && (
+        <PagedList
+          kind="artists"
+          filter={browse}
+          layout="grid"
+          remember
+          noun={['artist', 'artists']}
+          loading={<SkeletonGrid rounded="full" />}
+          empty={<Nothing query={words} />}
+          render={(ar) => (
+            <MediaCard
+              key={ar.id}
+              title={ar.name}
+              coverId={ar.coverArtId || undefined}
+              rounded="full"
+              onClick={() => navigate(`/artist/library/${encodeURIComponent(ar.id)}`)}
             />
-          ) : albumList.length === 0 ? (
-            <NoMatches query={query.trim()} />
-          ) : (
-            <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {albumList.map((al) => (
-                <MediaCard
-                  key={al.id}
-                  title={al.name}
-                  subtitle={al.artist}
-                  coverId={al.coverArtId || undefined}
-                  rounded="md"
-                  onClick={() => navigate(`/album/library/${al.id}`)}
-                />
-              ))}
-            </div>
           )}
-        </>
+        />
       )}
 
-      {/* Artists grid */}
-      {filter === 'artists' && (
-        <>
-          {artists.isLoading ? (
-            <SkeletonGrid rounded="full" />
-          ) : artists.isError ? (
-            <LibraryError onRetry={() => void artists.refetch()} />
-          ) : (artists.data ?? []).length === 0 ? (
-            <EmptyState
-              icon="browse"
-              title="Nothing here yet"
-              hint="Download some music to start building your library."
-            />
-          ) : artistList.length === 0 ? (
-            <NoMatches query={query.trim()} />
-          ) : (
-            <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {artistList.map((ar) => (
-                <MediaCard
-                  key={ar.id}
-                  title={ar.name}
-                  coverId={ar.coverArtId || undefined}
-                  rounded="full"
-                  onClick={() => navigate(`/artist/library/${ar.id}`)}
-                />
-              ))}
-            </div>
-          )}
-        </>
-      )}
+      {filter === 'songs' && <SongList filter={browse} empty={<Nothing query={words} />} />}
 
       {/* Playlists grid — all managed playlists */}
       {filter === 'playlists' && (
