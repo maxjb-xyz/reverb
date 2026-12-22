@@ -6,6 +6,7 @@ import SyncedPlaylist from './SyncedPlaylist'
 import { makeTrack } from '../test/factories'
 import type { SyncedPlaylistDetail, AlbumDetailTrack, Track } from '../lib/types'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
+import { api } from '../lib/api'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 
@@ -931,6 +932,16 @@ describe('SyncedPlaylist page', () => {
     })
   })
 
+  it('a song that is not in the library has a heart', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({})
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Like Missing Track' }))
+    expect(put).toHaveBeenCalledWith('/likes', expect.objectContaining({
+      kind: 'track', source: 'spotify', externalId: 'e3', title: 'Missing Track', artist: 'Artist C',
+    }))
+    put.mockRestore()
+  })
+
   // ── Drag reorder ──────────────────────────────────────────────────────────────
 
   describe('drag reorder', () => {
@@ -1001,6 +1012,28 @@ describe('SyncedPlaylist page', () => {
         { source: 'spotify', externalId: 'e1' },
         { source: 'spotify', externalId: 'e3' },
       ])
+    })
+
+    it('moves a song up and down from the menu of its grip', async () => {
+      await renderOnce()
+      const order = () => mockReorderSyncedTracks.mock.lastCall?.[1].map((t: { externalId: string }) => t.externalId)
+      const openMenu = (title: string) => {
+        const grip = screen.getByRole('button', { name: `Move ${title}, or drag to reorder` })
+        fireEvent.keyDown(grip, { key: 'Enter' })
+        return grip
+      }
+
+      openMenu('Missing Track')
+      expect(screen.getByRole('menuitem', { name: 'Move down' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' })) })
+      expect(order()).toEqual(['e1', 'e3', 'e2'])
+
+      // A second move goes on from the order on screen, and focus stays on the grip.
+      const grip = openMenu('Owned One')
+      expect(screen.getByRole('menuitem', { name: 'Move up' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' })) })
+      expect(order()).toEqual(['e3', 'e1', 'e2'])
+      expect(grip).toHaveFocus()
     })
 
     it('mode=once: failed reorder refetches server state', async () => {

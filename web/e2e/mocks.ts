@@ -1568,3 +1568,70 @@ export async function installWsMock(page: Page): Promise<WsTrigger> {
       }),
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A library of any size, served in pages like the real server (X-Total-Count,
+// offset/limit, filter by q), and a WebSocket that sends whatever a spec asks.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const num = (i: number) => String(i + 1).padStart(3, '0')
+
+/** Library song number i (from 0): "Song 001" on "Album 001" and so on. */
+export function librarySong(i: number) {
+  return {
+    id: `song-${i}`,
+    title: `Song ${num(i)}`,
+    artist: 'Mock Artist',
+    artistId: 'art-1',
+    album: `Album ${num(i)}`,
+    albumId: `album-${i}`,
+    coverArtId: '',
+    trackNumber: 1,
+    discNumber: 1,
+    durationMs: 200_000,
+    bitRate: 320,
+    suffix: 'mp3',
+    contentType: 'audio/mpeg',
+  }
+}
+
+function libraryAlbum(i: number) {
+  return { id: `album-${i}`, name: `Album ${num(i)}`, artist: 'Mock Artist', artistId: 'art-1', year: 2000, songCount: 1, coverArtId: '' }
+}
+
+/** Serves the songs and albums; returns the URLs asked for, in order. */
+export async function installLibraryMocks(page: Page, size: { songs?: number; albums?: number }): Promise<string[]> {
+  const asked: string[] = []
+  const serve = (rows: { title?: string; name?: string }[]) => (route: Route) => {
+    const url = new URL(route.request().url())
+    asked.push(url.pathname + url.search)
+    const q = (url.searchParams.get('q') ?? '').toLowerCase()
+    const found = rows.filter((r) => (r.title ?? r.name ?? '').toLowerCase().includes(q))
+    if (url.searchParams.get('order') === 'desc') found.reverse()
+    const offset = Number(url.searchParams.get('offset') ?? 0)
+    const limit = Number(url.searchParams.get('limit') ?? 50)
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'X-Total-Count': String(found.length), 'X-Library-Source': 'index' },
+      body: JSON.stringify(found.slice(offset, offset + limit)),
+    })
+  }
+  await page.route('**/api/v1/library/tracks?**', serve(Array.from({ length: size.songs ?? 0 }, (_, i) => librarySong(i))))
+  await page.route('**/api/v1/library/albums?**', serve(Array.from({ length: size.albums ?? 0 }, (_, i) => libraryAlbum(i))))
+  await page.route('**/api/v1/library/artists**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+  )
+  await page.route('**/api/v1/playlists', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+  )
+  return asked
+}
+
+/** Returns a function that sends a frame, once the page has connected. */
+export async function installFrameWsMock(page: Page): Promise<(type: string, payload: unknown) => Promise<void>> {
+  let open: (ws: WebSocketRoute) => void
+  const connected = new Promise<WebSocketRoute>((resolve) => { open = resolve })
+  await page.routeWebSocket('**/api/v1/ws', (ws: WebSocketRoute) => open(ws))
+  return async (type, payload) => (await connected).send(JSON.stringify({ type, payload }))
+}

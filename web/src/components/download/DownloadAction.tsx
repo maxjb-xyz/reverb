@@ -15,10 +15,14 @@ interface Props {
   onPlay?: (libraryTrackId: string) => void
 }
 
-/** Returns the list of enabled downloader adapter instances, sorted by priority. */
+/**
+ * The enabled downloaders, by priority. Undefined while unknown: only people
+ * who manage the library may see the adapters.
+ */
 function useDownloaders() {
-  const { data } = useAdapters()
-  if (!data) return []
+  const canManage = useAuthStore((s) => s.can('can_manage_library'))
+  const { data } = useAdapters(canManage)
+  if (!data) return undefined
   return data
     .filter((a) => a.type === 'downloader' && a.enabled)
     .sort((a, b) => a.priority - b.priority)
@@ -118,7 +122,8 @@ export function DownloadAction({ result, onPlay }: Props) {
   function handleDownloadClick(e: React.MouseEvent) {
     e.stopPropagation()
     // Always use the highest-priority (first) downloader — chains decide the rest.
-    enqueue(downloaders[0].name)
+    // Without the list, the server picks.
+    enqueue(downloaders?.[0].name)
   }
 
   // ── 1. In library ─────────────────────────────────────────────────────────
@@ -136,7 +141,8 @@ export function DownloadAction({ result, onPlay }: Props) {
       >
         <Badge kind="in-library">
           <Icon name="check" className="text-xs" />
-          In Library
+          {/* The words would squeeze the song title out on a phone. */}
+          <span className="sr-only sm:not-sr-only">In Library</span>
         </Badge>
       </button>
     )
@@ -267,7 +273,7 @@ export function DownloadAction({ result, onPlay }: Props) {
 
     return (
       <span className="relative inline-flex items-center gap-2">
-        <Icon name="warn" className="text-xs text-text-muted" />
+        <Icon name="warn" className="hidden text-xs text-text-muted sm:block" />
 
         {/* Direct Retry button — single click retries immediately */}
         <button
@@ -282,7 +288,7 @@ export function DownloadAction({ result, onPlay }: Props) {
           className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 text-xs font-bold text-text-primary transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:opacity-80"
         >
           <Icon name="retry" className="text-xs" />
-          Retry
+          <span className="sr-only sm:not-sr-only">Retry</span>
         </button>
 
         {/* "Download from a link" secondary affordance */}
@@ -296,7 +302,7 @@ export function DownloadAction({ result, onPlay }: Props) {
           className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 text-xs text-text-muted transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:opacity-80"
         >
           <Icon name="dl" className="text-xs" />
-          Link
+          <span className="sr-only sm:not-sr-only">Link</span>
         </button>
 
         {/* Stable centered modal — does NOT close on scroll */}
@@ -362,11 +368,11 @@ export function DownloadAction({ result, onPlay }: Props) {
   }
 
   // ── 5. No downloaders ─────────────────────────────────────────────────────
-  if (downloaders.length === 0) {
+  if (downloaders?.length === 0) {
     return (
       <Badge kind="disabled">
         <Icon name="dl" className="text-xs" />
-        No downloader
+        <span className="sr-only sm:not-sr-only">No downloader</span>
       </Badge>
     )
   }

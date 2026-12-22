@@ -44,7 +44,8 @@ export function SleepTimerButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
         ].join(' ')}
       >
         <Icon name="moon" />
-        {left && <span className="whitespace-nowrap text-xs font-semibold tabular-nums">{left}</span>}
+        {/* The bar has no room for the time on small windows; the colour shows it runs. */}
+        {left && <span className={`${size === 'sm' ? 'hidden xl:inline ' : ''}whitespace-nowrap text-xs font-semibold tabular-nums`}>{left}</span>}
       </button>
       {open && (
         <PortalMenu triggerRef={trigger} onClose={close} label="Sleep timer" widthClass="w-56" keyboard>

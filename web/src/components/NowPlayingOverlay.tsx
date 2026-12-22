@@ -162,7 +162,7 @@ export function NowPlayingOverlay() {
         </div>
       )}
 
-      {/* Title + add to playlist */}
+      {/* Title and rating. Other actions sit below, so the title keeps its room. */}
       <div className="mx-auto mb-4 flex w-full max-w-xs items-center gap-1">
         <div className="min-w-0 flex-1">
           <div className="truncate text-xl font-bold text-text-primary">
@@ -173,14 +173,6 @@ export function NowPlayingOverlay() {
         </div>
         {current && <LikeButton item={trackLikeRef(current)} size="lg" />}
         {current && <NotForMeMenu track={current} size="md" />}
-        {current && (
-          <RadioButton look="icon" label="Song radio" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
-        )}
-        {current && (
-          <button type="button" aria-label="Add to playlist" onClick={() => setAddOpen(true)} className={iconBtn()}>
-            <Icon name="plus" className="h-5 w-5" />
-          </button>
-        )}
       </div>
 
       {/* Seek bar — tap anywhere on it to jump */}
@@ -271,7 +263,7 @@ export function NowPlayingOverlay() {
         </button>
       </div>
 
-      {/* Secondary row: lyrics and queue swap the middle of the sheet */}
+      {/* Secondary row: song actions; lyrics and queue swap the middle of the sheet */}
       <div className="mx-auto mb-2 flex w-full max-w-xs items-center justify-between">
         {lyrics != null ? (
           <button
@@ -285,6 +277,14 @@ export function NowPlayingOverlay() {
           </button>
         ) : (
           <div className="h-11 w-11" aria-hidden="true" />
+        )}
+        {current && (
+          <button type="button" aria-label="Add to playlist" onClick={() => setAddOpen(true)} className={iconBtn()}>
+            <Icon name="plus" className="h-5 w-5" />
+          </button>
+        )}
+        {current && (
+          <RadioButton look="icon" label="Song radio" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
         )}
         {current && <SleepTimerButton size="md" />}
         <button

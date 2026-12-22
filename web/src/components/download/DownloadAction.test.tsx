@@ -99,9 +99,9 @@ vi.mock('../../lib/settingsApi', () => ({
 }))
 
 // Mock adaptersApi — controlled per test via useAdaptersMock
-let useAdaptersMock = vi.fn(() => ({ data: undefined as unknown }))
+let useAdaptersMock = vi.fn((_enabled?: boolean) => ({ data: undefined as unknown }))
 vi.mock('../../lib/adaptersApi', () => ({
-  useAdapters: () => useAdaptersMock(),
+  useAdapters: (enabled?: boolean) => useAdaptersMock(enabled),
 }))
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -320,8 +320,20 @@ describe('DownloadAction', () => {
 
     render(<DownloadAction result={makeResult()} onPlay={onPlay} />)
 
-    expect(screen.getByText(/no downloader/i)).toBeInTheDocument()
+    // On a phone only the icon shows, so the song title keeps its room.
+    expect(screen.getByText(/no downloader/i)).toHaveClass('sr-only', 'sm:not-sr-only')
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument()
+  })
+
+  it('someone who may download but not manage the library still gets Download', async () => {
+    useAdaptersMock = vi.fn(() => ({ data: undefined }))
+    render(<DownloadAction result={makeResult()} onPlay={onPlay} />)
+
+    // The adapter list is refused for them, so it is not asked for.
+    expect(useAdaptersMock).toHaveBeenCalledWith(false)
+    expect(screen.queryByText(/no downloader/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /download song/i }))
+    await waitFor(() => expect(postDownloadMock).toHaveBeenCalledWith(expect.objectContaining({ downloader: undefined })))
   })
 
   // ── 10. failed → direct Retry button calls retryDownload(id) with no url ──
