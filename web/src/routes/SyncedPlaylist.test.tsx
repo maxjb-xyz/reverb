@@ -6,6 +6,7 @@ import SyncedPlaylist from './SyncedPlaylist'
 import { makeTrack } from '../test/factories'
 import type { SyncedPlaylistDetail, AlbumDetailTrack, Track } from '../lib/types'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
+import { api } from '../lib/api'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 
@@ -929,6 +930,16 @@ describe('SyncedPlaylist page', () => {
       expect(document.querySelectorAll('[draggable="true"]')).toHaveLength(1)
       expect(screen.getByText('Owned Two')).toBeInTheDocument()
     })
+  })
+
+  it('a song that is not in the library has a heart', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({})
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Like Missing Track' }))
+    expect(put).toHaveBeenCalledWith('/likes', expect.objectContaining({
+      kind: 'track', source: 'spotify', externalId: 'e3', title: 'Missing Track', artist: 'Artist C',
+    }))
+    put.mockRestore()
   })
 
   // ── Drag reorder ──────────────────────────────────────────────────────────────

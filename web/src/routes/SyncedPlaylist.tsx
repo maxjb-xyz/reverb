@@ -23,6 +23,7 @@ import { MenuItem } from '../components/MenuItem'
 import { SharePlaylistDialog } from '../components/playlist/SharePlaylistDialog'
 import { QueueMenuItems } from '../components/QueueMenu'
 import type { ExternalResult, ExternalTrackRef, AlbumDetailTrack, Track } from '../lib/types'
+import { externalLikeRef } from '../lib/likesApi'
 import { sharedBy } from '../lib/playlistSharing'
 import { usePlayer } from '../lib/playerStore'
 import { useAuthStore } from '../lib/authStore'
@@ -774,6 +775,11 @@ export default function SyncedPlaylist() {
                   index={origIdx}
                   onPlay={() => {}}
                   coverSrc={t.coverUrl ?? detail.coverUrl}
+                  likeRef={
+                    t.externalRef
+                      ? externalLikeRef({ ...refToExternalResult(t.externalRef, t.album ?? ''), artist: t.externalRef.artist || t.artist, coverUrl: t.coverUrl })
+                      : undefined
+                  }
                   artistNode={missingArtistNode}
                   albumNode={missingAlbumNode}
                   right={right}
