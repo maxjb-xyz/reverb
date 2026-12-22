@@ -204,7 +204,7 @@ export default function LikedSongs() {
               </Button>
               <Button onClick={playShuffled} disabled={!tracks.length} className="gap-2">
                 <Icon name="shuffle" className="h-4 w-4" />
-                Shuffle
+                <span className="sr-only sm:not-sr-only">Shuffle</span>
               </Button>
               <QueueAllMenu disabled={!tracks.length} onPick={(action) => void queueAll(action)} />
             </div>

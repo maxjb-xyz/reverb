@@ -54,7 +54,9 @@ export function MediaCard({
       aria-label={title}
       onClick={onClick}
       className={[
-        'group relative w-full text-left p-3 rounded-lg',
+        // A button centres its content, so in a grid row the covers of cards with
+        // shorter text would sit lower.
+        'group relative flex w-full flex-col justify-start text-left p-3 rounded-lg',
         'bg-raised hover:bg-raised-hover',
         'transition-[background-color,transform] duration-200 ease-smooth active:scale-[.985]',
         ghost ? 'border border-dashed border-border-subtle' : '',
@@ -63,7 +65,7 @@ export function MediaCard({
     >
       {/* Cover */}
       <div
-        className={['relative mb-3 transition-transform duration-300 ease-smooth group-hover:-translate-y-1', rounded === 'full' ? 'rounded-full overflow-hidden' : '', ghost ? 'opacity-60 saturate-50' : ''].filter(Boolean).join(' ')}
+        className={['relative mb-3 w-full transition-transform duration-300 ease-smooth group-hover:-translate-y-1', rounded === 'full' ? 'rounded-full overflow-hidden' : '', ghost ? 'opacity-60 saturate-50' : ''].filter(Boolean).join(' ')}
         data-testid="mediacard-cover"
       >
         {art ?? (
@@ -130,7 +132,7 @@ export function MediaCard({
       </div>
 
       {/* Title */}
-      <p className="truncate text-sm font-semibold text-text-primary leading-snug">
+      <p className="w-full truncate text-sm font-semibold text-text-primary leading-snug">
         {title}
       </p>
 

@@ -20,9 +20,11 @@ import { DownloadAction } from '../components/download/DownloadAction'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Toggle, Select, Icon, ConfirmDialog } from '../components/ui'
 import { PortalMenu } from '../components/PortalMenu'
 import { MenuItem } from '../components/MenuItem'
+import { MoveHandle } from '../components/playlist/MoveHandle'
 import { SharePlaylistDialog } from '../components/playlist/SharePlaylistDialog'
 import { QueueMenuItems } from '../components/QueueMenu'
 import type { ExternalResult, ExternalTrackRef, AlbumDetailTrack, Track } from '../lib/types'
+import { externalLikeRef } from '../lib/likesApi'
 import { sharedBy } from '../lib/playlistSharing'
 import { usePlayer } from '../lib/playerStore'
 import { useAuthStore } from '../lib/authStore'
@@ -384,8 +386,21 @@ export default function SyncedPlaylist() {
   async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault()
     dragSourceIdx.current = null
-    if (!trackOrder || !detail) return
-    const orderedTracks = trackOrder.map((i) => tracks[i])
+    if (trackOrder) await saveOrder(trackOrder)
+  }
+
+  /** Moves the song at a position in the shown order one place up or down. */
+  function moveTrack(idx: number, by: 1 | -1) {
+    if (!detail) return
+    const next = [...(trackOrder ?? tracks.map((_, i) => i))]
+    const [moved] = next.splice(idx, 1)
+    next.splice(idx + by, 0, moved)
+    setReordered({ list: detail.tracks, order: next })
+    void saveOrder(next)
+  }
+
+  async function saveOrder(positions: number[]) {
+    const orderedTracks = positions.map((i) => tracks[i])
     const order = buildTrackOrderPayload(orderedTracks)
     try {
       await reorderSyncedTracks(id, order)
@@ -409,13 +424,13 @@ export default function SyncedPlaylist() {
     <div className="space-y-6">
       {/* Gradient wash header */}
       <PageHero rgb={palette?.rgb} onVisibleChange={(v) => setHeroGone(!v)}>
-        <header className="relative z-10 flex items-end gap-6 pt-2">
+        <header className="relative z-10 flex items-end gap-4 pt-2 sm:gap-6">
           {/* Cover — interactive (change-cover) for the owner, with mode='once' */}
-          <div className="relative flex-none group/cover">
+          <div className="relative h-28 w-28 flex-none group/cover sm:h-52 sm:w-52">
             <Cover
               src={detail.coverUrl}
               alt={detail.name}
-              size={208}
+              size="full"
               rounded="md"
               className="shadow-cover"
             />
@@ -466,7 +481,7 @@ export default function SyncedPlaylist() {
                 ref={nameInputRef}
                 value={nameInput}
                 aria-label="Playlist name"
-                className="text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
+                className="text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
                 onChange={(e) => setNameInput(e.target.value)}
                 onBlur={() => void handleRename()}
                 onKeyDown={(e) => {
@@ -479,7 +494,7 @@ export default function SyncedPlaylist() {
             ) : (
               <h1
                 className={[
-                  'text-4xl font-black leading-tight tracking-tight text-text-primary truncate',
+                  'text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary truncate',
                   canManage ? 'cursor-pointer hover:opacity-80 transition-opacity' : '',
                 ].join(' ')}
                 onClick={
@@ -651,12 +666,11 @@ export default function SyncedPlaylist() {
 
           const dragHandle = isDraggable
             ? (
-              <div
-                aria-label="Drag to reorder"
-                className="opacity-0 group-hover:opacity-100 flex items-center px-1 text-text-muted cursor-grab active:cursor-grabbing focus-visible:opacity-100 transition-opacity"
-              >
-                <Icon name="grip" className="text-base" />
-              </div>
+              <MoveHandle
+                title={t.title}
+                onUp={displayIdx > 0 ? () => moveTrack(displayIdx, -1) : undefined}
+                onDown={displayIdx < tracks.length - 1 ? () => moveTrack(displayIdx, 1) : undefined}
+              />
             )
             : undefined
 
@@ -700,7 +714,7 @@ export default function SyncedPlaylist() {
                         )}
                         <Badge kind="in-library">
                           <Icon name="check" className="text-xs" />
-                          In Library
+                          <span className="sr-only sm:not-sr-only">In Library</span>
                         </Badge>
                       </div>
                     }
@@ -774,6 +788,11 @@ export default function SyncedPlaylist() {
                   index={origIdx}
                   onPlay={() => {}}
                   coverSrc={t.coverUrl ?? detail.coverUrl}
+                  likeRef={
+                    t.externalRef
+                      ? externalLikeRef({ ...refToExternalResult(t.externalRef, t.album ?? ''), artist: t.externalRef.artist || t.artist, coverUrl: t.coverUrl })
+                      : undefined
+                  }
                   artistNode={missingArtistNode}
                   albumNode={missingAlbumNode}
                   right={right}

@@ -131,17 +131,16 @@ func (s *Service) ArtistDetail(ctx context.Context, source, id string) (core.Art
 	det := core.ArtistDetail{Source: source, ID: id}
 	if source == "library" {
 		externalSource = s.defaultSource
-		src, srcErr := s.source(externalSource)
-		if srcErr != nil {
-			return det, srcErr
-		}
 		libArtistID = id
 		art, err := s.lib.GetArtist(ctx, id)
 		if err != nil {
 			return det, err
 		}
 		det.Name, det.CoverArtID, det.LibraryArtistID = art.Name, art.CoverArtID, id
-		extID, _, _ = ResolveArtist(ctx, externalSource, src, s.lib, s.cache, s.now, id)
+		// Without a source the page shows what the library has.
+		if src, srcErr := s.source(externalSource); srcErr == nil {
+			extID, _, _ = ResolveArtist(ctx, externalSource, src, s.lib, s.cache, s.now, id)
+		}
 	} else {
 		extID = id
 	}

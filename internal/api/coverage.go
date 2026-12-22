@@ -30,8 +30,20 @@ func (s *Server) coverage() CoverageService {
 	return s.live.coverage
 }
 
+// detailCoverage serves the album and artist pages. Music in the library has
+// pages even when no coverage-capable source is configured.
+func (s *Server) detailCoverage(source string) CoverageService {
+	if cov := s.coverage(); cov != nil {
+		return cov
+	}
+	if lib := s.library(); source == "library" && lib != nil {
+		return coverage.NewMultiService(nil, "", nil, lib, nil, nil, nil)
+	}
+	return nil
+}
+
 func (s *Server) handleArtistDetail(w http.ResponseWriter, r *http.Request) {
-	cov := s.coverage()
+	cov := s.detailCoverage(chi.URLParam(r, "source"))
 	if cov == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "coverage unavailable"})
 		return
@@ -45,7 +57,7 @@ func (s *Server) handleArtistDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleArtistProfile(w http.ResponseWriter, r *http.Request) {
-	cov := s.coverage()
+	cov := s.detailCoverage(chi.URLParam(r, "source"))
 	if cov == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "coverage unavailable"})
 		return
@@ -92,7 +104,7 @@ func (s *Server) handleArtistCoverage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbumDetail(w http.ResponseWriter, r *http.Request) {
-	cov := s.coverage()
+	cov := s.detailCoverage(chi.URLParam(r, "source"))
 	if cov == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "coverage unavailable"})
 		return
