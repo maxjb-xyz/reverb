@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -34,6 +36,14 @@ const (
 	delTrackDoc  = `DELETE FROM library_tracks_fts WHERE rowid = ?`
 	delAlbumDoc  = `DELETE FROM library_albums_fts WHERE rowid = ?`
 	delArtistDoc = `DELETE FROM library_artists_fts WHERE rowid = ?`
+)
+
+// The index shares one database with everything else, and SQLite lets one writer
+// in at a time. So a rebuild writes a few rows at a time and then stays out for
+// as long as it was in, or plays, likes and logins would wait until they fail.
+const (
+	writeRows = 200
+	maxPause  = 250 * time.Millisecond
 )
 
 // build is one rebuild in progress.
@@ -181,6 +191,7 @@ func (b *build) write(ctx context.Context, fn func(tx *sql.Tx, q *db.Queries, st
 	if err := saveState(ctx, q, st); err != nil {
 		return err
 	}
+	locked := time.Now()
 	if b.wipe {
 		if err := wipeIndex(ctx, tx, q); err != nil {
 			return err
@@ -196,6 +207,28 @@ func (b *build) write(ctx context.Context, fn func(tx *sql.Tx, q *db.Queries, st
 		return err
 	}
 	b.state, b.wipe = st, false
+	// Interrupted or not, the rows are in; the next step notices.
+	_ = sleepCtx(ctx, min(time.Since(locked), maxPause))
+	return nil
+}
+
+// writeEach runs fn for every item, a few to a transaction.
+func writeEach[T any](ctx context.Context, b *build, items []T, fn func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState, item T) error) error {
+	for part := range slices.Chunk(items, writeRows) {
+		if err := b.checkBackend(); err != nil {
+			return err
+		}
+		if err := b.write(ctx, func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState) error {
+			for _, item := range part {
+				if err := fn(tx, q, st, item); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -281,52 +314,39 @@ func (b *build) batch(ctx context.Context, batch []library.IndexedTrack) error {
 		c.row.Epoch = b.epoch
 		changes = append(changes, c)
 	}
-	if len(changes) == 0 {
-		return nil
-	}
-	err := b.write(ctx, func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState) error {
-		put, err := tx.PrepareContext(ctx, putTrackDoc)
-		if err != nil {
+	return writeEach(ctx, b, changes, func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState, c change) error {
+		if c.isChange {
+			st.Seq++
+			c.row.ChangedSeq = st.Seq
+		}
+		if err := q.UpsertLibraryTrack(ctx, c.row); err != nil {
 			return err
 		}
-		defer func() { _ = put.Close() }()
-		for _, c := range changes {
-			if c.isChange {
-				st.Seq++
-				c.row.ChangedSeq = st.Seq
-			}
-			if err := q.UpsertLibraryTrack(ctx, c.row); err != nil {
+		if _, exists := old[c.row.LibraryTrackID]; !exists {
+			if err := q.DeleteLibraryTombstone(ctx, c.row.LibraryTrackID); err != nil {
 				return err
 			}
-			if _, exists := old[c.row.LibraryTrackID]; !exists {
-				if err := q.DeleteLibraryTombstone(ctx, c.row.LibraryTrackID); err != nil {
+		}
+		if err := q.DeleteLibraryTrackGenres(ctx, c.row.LibraryTrackID); err != nil {
+			return err
+		}
+		for _, g := range c.genres {
+			if k := matching.GenreKey(g); k != "" {
+				if err := q.InsertLibraryTrackGenre(ctx, db.InsertLibraryTrackGenreParams{LibraryTrackID: c.row.LibraryTrackID, GenreKey: k}); err != nil {
 					return err
 				}
 			}
-			if err := q.DeleteLibraryTrackGenres(ctx, c.row.LibraryTrackID); err != nil {
-				return err
-			}
-			for _, g := range c.genres {
-				if k := matching.GenreKey(g); k != "" {
-					if err := q.InsertLibraryTrackGenre(ctx, db.InsertLibraryTrackGenreParams{LibraryTrackID: c.row.LibraryTrackID, GenreKey: k}); err != nil {
-						return err
-					}
-				}
-			}
-			artist := docText(c.row.Artist)
-			if c.row.AlbumArtist != "" && c.row.AlbumArtist != c.row.Artist {
-				artist += " " + docText(c.row.AlbumArtist)
-			}
-			if _, err := put.ExecContext(ctx, c.row.DocID, docText(c.row.Title), artist, docText(c.row.Album)); err != nil {
-				return err
-			}
 		}
+		artist := docText(c.row.Artist)
+		if c.row.AlbumArtist != "" && c.row.AlbumArtist != c.row.Artist {
+			artist += " " + docText(c.row.AlbumArtist)
+		}
+		if _, err := tx.ExecContext(ctx, putTrackDoc, c.row.DocID, docText(c.row.Title), artist, docText(c.row.Album)); err != nil {
+			return err
+		}
+		b.written++
 		return nil
 	})
-	if err == nil {
-		b.written += len(changes)
-	}
-	return err
 }
 
 func trackRow(t library.IndexedTrack) db.UpsertLibraryTrackParams {
@@ -487,7 +507,8 @@ func (b *build) missing(ctx context.Context, walker library.TrackWalker) (map[st
 }
 
 // finish drops the missing tracks, brings albums and artists in line with the
-// walk and marks the index complete.
+// walk and marks the index complete. Stopped halfway, the next rebuild picks up
+// what is left: it compares every row again.
 func (b *build) finish(ctx context.Context, missing map[string]int64) error {
 	// A failure here only costs artist pictures.
 	covers := map[string]core.Artist{}
@@ -505,31 +526,46 @@ func (b *build) finish(ctx context.Context, missing map[string]int64) error {
 	if err := b.checkBackend(); err != nil {
 		return err
 	}
+	now := b.s.now()
+	if err := writeEach(ctx, b, slices.Collect(maps.Keys(missing)), func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState, id string) error {
+		st.Seq++
+		if err := q.UpsertLibraryTombstone(ctx, db.UpsertLibraryTombstoneParams{LibraryTrackID: id, Seq: st.Seq, DeletedAt: now.Unix()}); err != nil {
+			return err
+		}
+		if err := q.DeleteLibraryTrackGenres(ctx, id); err != nil {
+			return err
+		}
+		if err := q.DeleteLibraryTrack(ctx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, delTrackDoc, missing[id])
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := b.syncAlbums(ctx); err != nil {
+		return err
+	}
+	if err := b.syncArtists(ctx, covers, browsed); err != nil {
+		return err
+	}
+	genres, err := b.syncGenreAlbums(ctx)
+	if err != nil {
+		return err
+	}
+	if err := b.checkBackend(); err != nil {
+		return err
+	}
 	return b.write(ctx, func(tx *sql.Tx, q *db.Queries, st *db.LibraryIndexState) error {
-		now := b.s.now()
-		for id, doc := range missing {
-			st.Seq++
-			if err := q.UpsertLibraryTombstone(ctx, db.UpsertLibraryTombstoneParams{LibraryTrackID: id, Seq: st.Seq, DeletedAt: now.Unix()}); err != nil {
+		if genres != nil {
+			if err := q.DeleteAllBrowseGenres(ctx); err != nil {
 				return err
 			}
-			if err := q.DeleteLibraryTrack(ctx, id); err != nil {
-				return err
+			for _, r := range genres {
+				if err := q.InsertBrowseGenre(ctx, db.InsertBrowseGenreParams(r)); err != nil {
+					return err
+				}
 			}
-			if _, err := tx.ExecContext(ctx, delTrackDoc, doc); err != nil {
-				return err
-			}
-		}
-		if err := q.DeleteOrphanLibraryTrackGenres(ctx); err != nil {
-			return err
-		}
-		if err := b.syncAlbums(ctx, tx, q); err != nil {
-			return err
-		}
-		if err := b.syncArtists(ctx, tx, q, covers, browsed); err != nil {
-			return err
-		}
-		if err := b.syncGenres(ctx, q); err != nil {
-			return err
 		}
 		expired, err := q.MaxLibraryTombstoneSeqBefore(ctx, now.Add(-b.s.opt.TombstoneTTL).Unix())
 		if err != nil {
@@ -546,10 +582,13 @@ func (b *build) finish(ctx context.Context, missing map[string]int64) error {
 	})
 }
 
-func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error {
-	rows, err := q.ListLibraryAlbums(ctx)
-	if err != nil {
-		return err
+func (b *build) syncAlbums(ctx context.Context) error {
+	var rows []db.LibraryAlbum
+	if !b.wipe {
+		var err error
+		if rows, err = b.s.q.ListLibraryAlbums(ctx); err != nil {
+			return err
+		}
 	}
 	old := make(map[string]db.LibraryAlbum, len(rows))
 	next := int64(1)
@@ -557,6 +596,7 @@ func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error
 		old[r.AlbumID] = r
 		next = max(next, r.DocID+1)
 	}
+	var put []db.LibraryAlbum
 	for id, d := range b.albums {
 		row := d.row
 		if d.mixed {
@@ -571,30 +611,34 @@ func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error
 		} else if row == prev && !b.rewrite {
 			continue
 		}
-		b.changed = true
+		put = append(put, row)
+	}
+	b.changed = b.changed || len(put) > 0 || len(old) > 0
+	if err := writeEach(ctx, b, put, func(tx *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, row db.LibraryAlbum) error {
 		if err := q.UpsertLibraryAlbum(ctx, db.UpsertLibraryAlbumParams(row)); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, putAlbumDoc, row.DocID, docText(row.Name), docText(row.Artist)); err != nil {
-			return err
-		}
+		_, err := tx.ExecContext(ctx, putAlbumDoc, row.DocID, docText(row.Name), docText(row.Artist))
+		return err
+	}); err != nil {
+		return err
 	}
-	for _, r := range old {
-		b.changed = true
+	return writeEach(ctx, b, slices.Collect(maps.Values(old)), func(tx *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, r db.LibraryAlbum) error {
 		if err := q.DeleteLibraryAlbum(ctx, r.DocID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, delAlbumDoc, r.DocID); err != nil {
-			return err
-		}
-	}
-	return nil
+		_, err := tx.ExecContext(ctx, delAlbumDoc, r.DocID)
+		return err
+	})
 }
 
-func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, covers map[string]core.Artist, browsed bool) error {
-	rows, err := q.ListLibraryArtists(ctx)
-	if err != nil {
-		return err
+func (b *build) syncArtists(ctx context.Context, covers map[string]core.Artist, browsed bool) error {
+	var rows []db.LibraryArtist
+	if !b.wipe {
+		var err error
+		if rows, err = b.s.q.ListLibraryArtists(ctx); err != nil {
+			return err
+		}
 	}
 	old := make(map[string]db.LibraryArtist, len(rows))
 	next := int64(1)
@@ -602,6 +646,7 @@ func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, cove
 		old[r.ArtistID] = r
 		next = max(next, r.DocID+1)
 	}
+	var put []db.LibraryArtist
 	for id, d := range b.artists {
 		prev, exists := old[id]
 		delete(old, id)
@@ -623,75 +668,72 @@ func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, cove
 		} else if row == prev && !b.rewrite {
 			continue
 		}
-		b.changed = true
+		put = append(put, row)
+	}
+	b.changed = b.changed || len(put) > 0 || len(old) > 0
+	if err := writeEach(ctx, b, put, func(tx *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, row db.LibraryArtist) error {
 		if err := q.UpsertLibraryArtist(ctx, db.UpsertLibraryArtistParams(row)); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, putArtistDoc, row.DocID, docText(row.Name)); err != nil {
-			return err
-		}
+		_, err := tx.ExecContext(ctx, putArtistDoc, row.DocID, docText(row.Name))
+		return err
+	}); err != nil {
+		return err
 	}
-	for _, r := range old {
-		b.changed = true
+	return writeEach(ctx, b, slices.Collect(maps.Values(old)), func(tx *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, r db.LibraryArtist) error {
 		if err := q.DeleteLibraryArtist(ctx, r.DocID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, delArtistDoc, r.DocID); err != nil {
-			return err
-		}
-	}
-	return nil
+		_, err := tx.ExecContext(ctx, delArtistDoc, r.DocID)
+		return err
+	})
 }
 
-// syncGenres brings the genre list and the genres of each album in line with
-// the walk.
-func (b *build) syncGenres(ctx context.Context, q *db.Queries) error {
-	links, err := q.ListGenreAlbums(ctx)
-	if err != nil {
-		return err
-	}
+// syncGenreAlbums brings the genres of each album in line with the walk. It
+// returns the genre list if that has to be replaced, else nil.
+func (b *build) syncGenreAlbums(ctx context.Context) ([]db.LibraryGenre, error) {
 	type link struct{ genre, album string }
-	old := make(map[link]int64, len(links))
-	for _, l := range links {
-		old[link{l.GenreKey, l.AlbumID}] = l.Tracks
+	old := map[link]int64{}
+	var have []db.LibraryGenre
+	if !b.wipe {
+		links, err := b.s.q.ListGenreAlbums(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range links {
+			old[link{l.GenreKey, l.AlbumID}] = l.Tracks
+		}
+		if have, err = b.s.q.ListBrowseGenres(ctx); err != nil {
+			return nil, err
+		}
 	}
+	var put []db.UpsertGenreAlbumParams
 	for key, g := range b.genres {
 		for album, n := range g.albums {
 			l := link{key, album}
 			had := old[l]
 			delete(old, l)
-			if had == n {
-				continue
-			}
-			if err := q.UpsertGenreAlbum(ctx, db.UpsertGenreAlbumParams{GenreKey: key, AlbumID: album, Tracks: n}); err != nil {
-				return err
+			if had != n {
+				put = append(put, db.UpsertGenreAlbumParams{GenreKey: key, AlbumID: album, Tracks: n})
 			}
 		}
 	}
-	for l := range old {
-		if err := q.DeleteGenreAlbum(ctx, db.DeleteGenreAlbumParams{GenreKey: l.genre, AlbumID: l.album}); err != nil {
-			return err
-		}
+	if err := writeEach(ctx, b, put, func(_ *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, p db.UpsertGenreAlbumParams) error {
+		return q.UpsertGenreAlbum(ctx, p)
+	}); err != nil {
+		return nil, err
 	}
-
+	if err := writeEach(ctx, b, slices.Collect(maps.Keys(old)), func(_ *sql.Tx, q *db.Queries, _ *db.LibraryIndexState, l link) error {
+		return q.DeleteGenreAlbum(ctx, db.DeleteGenreAlbumParams{GenreKey: l.genre, AlbumID: l.album})
+	}); err != nil {
+		return nil, err
+	}
 	rows := b.genreRows()
-	have, err := q.ListBrowseGenres(ctx)
-	if err != nil {
-		return err
-	}
 	if slices.Equal(rows, have) {
-		return nil
+		return nil, nil
 	}
 	b.changed = true
-	if err := q.DeleteAllBrowseGenres(ctx); err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if err := q.InsertBrowseGenre(ctx, db.InsertBrowseGenreParams(r)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return rows, nil
 }
 
 // genreRows lists the genres of this walk, biggest first. Each is pictured by
