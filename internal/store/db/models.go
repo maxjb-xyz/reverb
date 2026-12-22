@@ -338,6 +338,13 @@ type Play struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
+type PlaylistMember struct {
+	PlaylistID string `json:"playlist_id"`
+	UserID     string `json:"user_id"`
+	Role       string `json:"role"`
+	AddedAt    int64  `json:"added_at"`
+}
+
 type Request struct {
 	ID            string         `json:"id"`
 	RequestedBy   string         `json:"requested_by"`
@@ -424,6 +431,8 @@ type SyncedPlaylist struct {
 	CreatedAt       int64          `json:"created_at"`
 	Mode            string         `json:"mode"`
 	OwnerUserID     sql.NullString `json:"owner_user_id"`
+	SharedEveryone  int64          `json:"shared_everyone"`
+	Revision        int64          `json:"revision"`
 }
 
 type TasteFeedback struct {

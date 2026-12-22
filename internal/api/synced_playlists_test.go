@@ -22,6 +22,7 @@ import (
 
 // fakeSync is a controllable SyncService for handler tests.
 type fakeSync struct {
+	actor         playlistsync.Actor
 	detail        core.SyncedPlaylistDetail
 	list          []core.SyncedPlaylist
 	jobs          []core.DownloadJob
@@ -70,25 +71,33 @@ type fakeSync struct {
 	renameErr  error
 }
 
-func (f *fakeSync) Import(_ context.Context, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) Import(_ context.Context, actor playlistsync.Actor, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastURL, f.lastDL = url, downloadMissing
 	return f.detail, f.importErr
 }
-func (f *fakeSync) ImportOnce(_ context.Context, url string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) ImportOnce(_ context.Context, actor playlistsync.Actor, url string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastImportOnce = url
 	return f.importOnceDet, f.importOnceErr
 }
-func (f *fakeSync) CreateManaged(_ context.Context, name string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) CreateManaged(_ context.Context, actor playlistsync.Actor, name string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastCreateName = name
 	return f.createDet, f.createErr
 }
-func (f *fakeSync) AddTrack(_ context.Context, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) AddTrack(_ context.Context, actor playlistsync.Actor, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.addTrackID, f.addTrackEntry = id, entry
 	return f.detail, f.addTrackErr
 }
 func (f *fakeSync) RemoveTrack(_ context.Context, id, source, externalID string) (core.SyncedPlaylistDetail, error) {
 	f.removeTrackID, f.removeSource, f.removeExtID = id, source, externalID
 	return f.detail, f.removeErr
+}
+func (f *fakeSync) Copy(_ context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error) {
+	f.actor, f.lastID = actor, id
+	return f.detail, f.detailErr
 }
 func (f *fakeSync) List(_ context.Context) ([]core.SyncedPlaylist, error) {
 	return f.list, f.listErr
@@ -97,11 +106,13 @@ func (f *fakeSync) Detail(_ context.Context, id string) (core.SyncedPlaylistDeta
 	f.lastID = id
 	return f.detail, f.detailErr
 }
-func (f *fakeSync) Sync(_ context.Context, id string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) Sync(_ context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastID = id
 	return f.detail, f.syncErr
 }
-func (f *fakeSync) DownloadMissing(_ context.Context, id string) ([]core.DownloadJob, error) {
+func (f *fakeSync) DownloadMissing(_ context.Context, actor playlistsync.Actor, id string) ([]core.DownloadJob, error) {
+	f.actor = actor
 	f.lastID = id
 	return f.jobs, f.dlErr
 }

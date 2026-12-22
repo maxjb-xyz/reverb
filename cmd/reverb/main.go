@@ -188,6 +188,10 @@ func main() {
 	// AddTrack mints stable catalog ids for library-source tracks at persist time.
 	// Must be set BEFORE Build so BuildSyncService picks it up via b.canonicalMinter.
 	builder.SetCanonicalMinter(catalogSvc)
+	builder.SetDownloadCheck(func(ctx context.Context, userID string) bool {
+		u, err := authSvc.UserByID(ctx, userID)
+		return err == nil && u.Has(auth.CapAutoApprove)
+	})
 	builder.SetVoiceRegistry(voiceReg)
 	builder.SetLLMRegistry(llmReg)
 	builder.SetAnalyzerRegistry(analyzerReg)

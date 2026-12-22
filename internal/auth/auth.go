@@ -563,6 +563,7 @@ func deleteUser(ctx context.Context, q *db.Queries, id string) error {
 		q.DeleteUnusedInvitesByUser,
 		q.ClearInviteCreator,
 		q.ClearInviteUser,
+		q.DropOwnerFromMovedPlaylists,
 		q.MovePlaylistsToServerOwner,
 	} {
 		if err := step(ctx, ref); err != nil {
@@ -584,6 +585,8 @@ func deleteUser(ctx context.Context, q *db.Queries, id string) error {
 		q.DeleteDiscoverItemsForUser,
 		q.DeleteDiscoverPrefsForUser,
 		q.DeleteSettingsForUser,
+		q.DeletePlaylistMembershipsForUser,
+		q.ForgetWhoAddedTracks,
 		q.DeleteUser,
 	} {
 		if err := step(ctx, id); err != nil {

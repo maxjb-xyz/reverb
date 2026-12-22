@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -14,6 +15,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/download"
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/playback"
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/request"
 )
 
@@ -29,6 +31,7 @@ var wsTopics = []string{
 	request.TopicCreated,
 	request.TopicUpdated,
 	"notification",
+	playlistshare.TopicChanged,
 }
 
 // wsShouldForward is a pure filter that decides whether to send an event to a
@@ -38,6 +41,7 @@ var wsTopics = []string{
 //   - request.updated: forward only to the connection whose cu.ID matches the
 //     payload's TargetUserID. A malformed (non-RequestEvent) payload returns false.
 //   - request.created: forward only to connections with CapManageRequests.
+//   - playlist.changed: forward only to people who can see that playlist.
 //   - all other topics: always forward (preserves existing download event behavior).
 func wsShouldForward(cu auth.CurrentUser, ev events.Event) bool {
 	switch ev.Topic {
@@ -52,6 +56,9 @@ func wsShouldForward(cu auth.CurrentUser, ev events.Event) bool {
 	case "notification":
 		ne, ok := ev.Payload.(core.NotificationEvent)
 		return ok && cu.ID == ne.TargetUserID
+	case playlistshare.TopicChanged:
+		pe, ok := ev.Payload.(core.PlaylistEvent)
+		return ok && (pe.Everyone || slices.Contains(pe.UserIDs, cu.ID))
 	default:
 		return true
 	}

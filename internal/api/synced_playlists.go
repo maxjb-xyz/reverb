@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/maxjb-xyz/reverb/internal/auth"
 	"github.com/maxjb-xyz/reverb/internal/core"
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/playlistsync"
-	"github.com/maxjb-xyz/reverb/internal/store/db"
 	"github.com/maxjb-xyz/reverb/internal/taste"
 )
 
@@ -32,16 +31,17 @@ func validPlaylistID(id string) bool {
 // configured, in which case handlers 503. When a library is configured but no
 // Spotify source is present, Spotify-only methods return ErrSpotifyNotConfigured.
 type SyncService interface {
-	Import(ctx context.Context, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error)
-	ImportOnce(ctx context.Context, url string) (core.SyncedPlaylistDetail, error)
-	CreateManaged(ctx context.Context, name string) (core.SyncedPlaylistDetail, error)
+	Import(ctx context.Context, actor playlistsync.Actor, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error)
+	ImportOnce(ctx context.Context, actor playlistsync.Actor, url string) (core.SyncedPlaylistDetail, error)
+	CreateManaged(ctx context.Context, actor playlistsync.Actor, name string) (core.SyncedPlaylistDetail, error)
+	Copy(ctx context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error)
 	List(ctx context.Context) ([]core.SyncedPlaylist, error)
 	Detail(ctx context.Context, id string) (core.SyncedPlaylistDetail, error)
-	Sync(ctx context.Context, id string) (core.SyncedPlaylistDetail, error)
-	DownloadMissing(ctx context.Context, id string) ([]core.DownloadJob, error)
+	Sync(ctx context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error)
+	DownloadMissing(ctx context.Context, actor playlistsync.Actor, id string) ([]core.DownloadJob, error)
 	UpdateSettings(ctx context.Context, id string, enabled bool, intervalSec int, autoDownload bool) error
 	Delete(ctx context.Context, id string) error
-	AddTrack(ctx context.Context, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error)
+	AddTrack(ctx context.Context, actor playlistsync.Actor, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error)
 	RemoveTrack(ctx context.Context, id, source, externalID string) (core.SyncedPlaylistDetail, error)
 	SetCover(ctx context.Context, id, coverURL string) (core.SyncedPlaylistDetail, error)
 	ReorderTracks(ctx context.Context, id string, order []core.TrackKey) (core.SyncedPlaylistDetail, error)
@@ -79,52 +79,7 @@ func (s *Server) handleExternalPlaylistPreview(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, pl)
 }
 
-// playlistAccessAllowed reports whether the current user may read or mutate the
-// playlist identified by id. Admins bypass ownership (may act on any playlist).
-// When no PlaylistOwner store is configured, access is denied (fail-closed) to
-// prevent a wiring slip from silently disabling playlist isolation. A non-admin,
-// non-owner caller is denied so the handler can 404 without leaking the playlist's
-// existence.
-func (s *Server) playlistAccessAllowed(r *http.Request, id string) bool {
-	store := s.deps.PlaylistOwner
-	if store == nil {
-		return false
-	}
-	cu, ok := currentUser(r)
-	if !ok {
-		return false
-	}
-	if cu.Has(auth.CapAdmin) {
-		return true
-	}
-	owner, err := store.GetSyncedPlaylistOwner(r.Context(), id)
-	if err != nil {
-		// Unknown playlist (or read error) → treat as no access; caller 404s.
-		return false
-	}
-	return owner.Valid && owner.String == cu.ID
-}
-
-// stampPlaylistOwner assigns the current user as the owner of a freshly created
-// playlist. A no-op when no PlaylistOwner store is configured or no user is in
-// context. Errors are non-fatal: ownership is best-effort attribution at create
-// time and must not fail an otherwise-successful create.
-func (s *Server) stampPlaylistOwner(r *http.Request, id string) {
-	store := s.deps.PlaylistOwner
-	if store == nil || id == "" {
-		return
-	}
-	cu, ok := currentUser(r)
-	if !ok || cu.ID == "" {
-		return
-	}
-	_ = store.SetSyncedPlaylistOwner(r.Context(), db.SetSyncedPlaylistOwnerParams{
-		OwnerUserID: sql.NullString{String: cu.ID, Valid: true},
-		ID:          id,
-	})
-}
-
-// importSyncedBody is the POST /synced-playlists request DTO.
+// importSyncedBody is the POST /playlists request DTO.
 type importSyncedBody struct {
 	URL             string `json:"url"`
 	DownloadMissing bool   `json:"downloadMissing"`
@@ -148,7 +103,7 @@ func (s *Server) handleImportPlaylistOnce(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url is required"})
 		return
 	}
-	det, err := svc.ImportOnce(r.Context(), body.URL)
+	det, err := svc.ImportOnce(r.Context(), playlistActor(r), body.URL)
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.Is(err, playlistsync.ErrNotPlaylistURL) {
@@ -160,9 +115,9 @@ func (s *Server) handleImportPlaylistOnce(w http.ResponseWriter, r *http.Request
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
-	s.stampPlaylistOwner(r, det.ID)
+	s.announcePlaylist(r, det.ID, playlistshare.ChangeSongs)
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 func (s *Server) handleImportSyncedPlaylist(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +139,7 @@ func (s *Server) handleImportSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 			body.DownloadMissing = false
 		}
 	}
-	det, err := svc.Import(r.Context(), body.URL, body.DownloadMissing)
+	det, err := svc.Import(r.Context(), playlistActor(r), body.URL, body.DownloadMissing)
 	if err != nil {
 		// A malformed playlist URL is a bad request; a fetch failure is unprocessable.
 		status := http.StatusUnprocessableEntity
@@ -197,45 +152,32 @@ func (s *Server) handleImportSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
-	s.stampPlaylistOwner(r, det.ID)
+	s.announcePlaylist(r, det.ID, playlistshare.ChangeSongs)
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 func (s *Server) handleListSyncedPlaylists(w http.ResponseWriter, r *http.Request) {
-	svc := s.sync()
-	if svc == nil {
+	if s.sync() == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	// Owner-scoped listing: GET /playlists returns ONLY the caller's own
-	// playlists — including for admins (admin bypass applies to detail/mutations,
-	// not to the list view).
-	cu, _ := currentUser(r)
-	if s.deps.PlaylistOwner != nil {
-		rows, err := s.deps.PlaylistOwner.ListSyncedPlaylistsCountForOwner(
-			r.Context(), sql.NullString{String: cu.ID, Valid: cu.ID != ""})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list synced playlists"})
-			return
-		}
-		list := make([]core.SyncedPlaylist, 0, len(rows))
-		for _, row := range rows {
-			list = append(list, core.SyncedPlaylist{
-				ID: row.ID, Source: row.Source, ExternalID: row.ExternalID,
-				Name: row.Name, CoverURL: row.CoverUrl, Mode: row.Mode,
-				SyncEnabled: row.SyncEnabled != 0, SyncIntervalSec: int(row.SyncIntervalSec),
-				AutoDownload: row.AutoDownload != 0, LastSyncedAt: row.LastSyncedAt,
-				TrackCount: int(row.TrackCount),
-			})
-		}
-		writeJSON(w, http.StatusOK, list)
+	// The caller's own playlists and those shared with them. That goes for admins
+	// too: they may open any playlist, but the list isn't filled with everyone's.
+	if s.shares == nil {
+		writeJSON(w, http.StatusOK, []core.SyncedPlaylist{})
 		return
 	}
-	// PlaylistOwner is always expected to be wired in production. When it is nil
-	// (wiring slip or test misconfiguration), return an empty list rather than
-	// bypassing ownership scoping and exposing all playlists.
-	writeJSON(w, http.StatusOK, []core.SyncedPlaylist{})
+	cu, _ := currentUser(r)
+	list, access, err := s.shares.List(r.Context(), cu.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list synced playlists"})
+		return
+	}
+	for i := range list {
+		list[i].PlaylistSharing = sharingFor(cu, access[i])
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleSyncedPlaylistDetail(w http.ResponseWriter, r *http.Request) {
@@ -244,8 +186,7 @@ func (s *Server) handleSyncedPlaylistDetail(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), viewPlaylist) {
 		return
 	}
 	det, err := svc.Detail(r.Context(), chi.URLParam(r, "id"))
@@ -254,7 +195,7 @@ func (s *Server) handleSyncedPlaylistDetail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
@@ -263,11 +204,10 @@ func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), managePlaylist) {
 		return
 	}
-	det, err := svc.Sync(r.Context(), chi.URLParam(r, "id"))
+	det, err := svc.Sync(r.Context(), playlistActor(r), chi.URLParam(r, "id"))
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.Is(err, playlistsync.ErrSpotifyNotConfigured) {
@@ -277,7 +217,8 @@ func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeSongs)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 func (s *Server) handleSyncedDownloadMissing(w http.ResponseWriter, r *http.Request) {
@@ -293,11 +234,10 @@ func (s *Server) handleSyncedDownloadMissing(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "auto_approve capability required to trigger downloads"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), viewPlaylist) {
 		return
 	}
-	jobs, err := svc.DownloadMissing(r.Context(), chi.URLParam(r, "id"))
+	jobs, err := svc.DownloadMissing(r.Context(), playlistActor(r), chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
@@ -308,7 +248,7 @@ func (s *Server) handleSyncedDownloadMissing(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, jobs)
 }
 
-// syncedSettingsBody is the PUT /synced-playlists/{id}/settings request DTO.
+// syncedSettingsBody is the PUT /playlists/{id}/settings request DTO.
 type syncedSettingsBody struct {
 	SyncEnabled  bool `json:"syncEnabled"`
 	IntervalSec  int  `json:"intervalSec"`
@@ -321,8 +261,7 @@ func (s *Server) handleSyncedSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), managePlaylist) {
 		return
 	}
 	var body syncedSettingsBody
@@ -330,10 +269,20 @@ func (s *Server) handleSyncedSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	// Turning auto-download on is asking for downloads. Leaving it on isn't, so
+	// someone who has since lost the capability can still change the interval.
+	if cu, _ := currentUser(r); body.AutoDownload && !cu.Has(auth.CapAutoApprove) {
+		det, err := svc.Detail(r.Context(), chi.URLParam(r, "id"))
+		if err != nil || !det.AutoDownload {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "auto_approve capability required to download automatically"})
+			return
+		}
+	}
 	if err := svc.UpdateSettings(r.Context(), chi.URLParam(r, "id"), body.SyncEnabled, body.IntervalSec, body.AutoDownload); err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeDetails)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -344,14 +293,18 @@ func (s *Server) handleDeleteSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if !s.playlistAccessAllowed(r, id) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, id, managePlaylist) {
 		return
+	}
+	announce := func() {}
+	if s.shares != nil {
+		announce = s.shares.Deleting(r.Context(), id)
 	}
 	if err := svc.Delete(r.Context(), id); err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	announce()
 	// FIX 4b: Best-effort remove any cover file for this playlist (ignore errors).
 	if s.deps.DataDir != "" {
 		coversDir := filepath.Join(s.deps.DataDir, "playlist-covers")
@@ -362,7 +315,7 @@ func (s *Server) handleDeleteSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// addSyncedTrackBody is the POST /synced-playlists/{id}/tracks request DTO.
+// addSyncedTrackBody is the POST /playlists/{id}/tracks request DTO.
 type addSyncedTrackBody struct {
 	Source     string `json:"source"`
 	ExternalID string `json:"externalId"`
@@ -380,8 +333,7 @@ func (s *Server) handleAddSyncedTrack(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), editPlaylist) {
 		return
 	}
 	var body addSyncedTrackBody
@@ -400,7 +352,7 @@ func (s *Server) handleAddSyncedTrack(w http.ResponseWriter, r *http.Request) {
 		CoverArtID: body.CoverArtID,
 		Type:       core.EntityTrack,
 	}
-	det, err := svc.AddTrack(r.Context(), chi.URLParam(r, "id"), entry)
+	det, err := svc.AddTrack(r.Context(), playlistActor(r), chi.URLParam(r, "id"), entry)
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.Is(err, playlistsync.ErrNotEditable) {
@@ -413,7 +365,8 @@ func (s *Server) handleAddSyncedTrack(w http.ResponseWriter, r *http.Request) {
 		s.recordTasteSignal(r.Context(), cu.ID, taste.SignalPlaylistAdd, tasteRefFor(body.Source, body.ExternalID, body.Title, body.Artist, body.Album, body.ISRC, body.DurationMs))
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeSongs)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 func (s *Server) handleRemoveSyncedTrack(w http.ResponseWriter, r *http.Request) {
@@ -422,8 +375,7 @@ func (s *Server) handleRemoveSyncedTrack(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), editPlaylist) {
 		return
 	}
 	source := r.URL.Query().Get("source")
@@ -439,7 +391,8 @@ func (s *Server) handleRemoveSyncedTrack(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeSongs)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
 // coverExtFromContentType maps an accepted image content-type to a file extension.
@@ -462,7 +415,7 @@ func coverExtFromContentType(ct string) (string, bool) {
 
 const maxCoverBytes = 5 * 1024 * 1024 // 5 MB
 
-// handleUploadPlaylistCover handles POST /api/v1/synced-playlists/{id}/cover.
+// handleUploadPlaylistCover handles POST /api/v1/playlists/{id}/cover.
 // Accepts a multipart form with an "image" field; saves to dataDir/playlist-covers/{id}.<ext>.
 func (s *Server) handleUploadPlaylistCover(w http.ResponseWriter, r *http.Request) {
 	svc := s.sync()
@@ -477,8 +430,7 @@ func (s *Server) handleUploadPlaylistCover(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid playlist id"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, id) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, id, managePlaylist) {
 		return
 	}
 
@@ -567,10 +519,11 @@ func (s *Server) handleUploadPlaylistCover(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeDetails)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
-// handleServePlaylistCover handles GET /api/v1/synced-playlists/{id}/cover.
+// handleServePlaylistCover handles GET /api/v1/playlists/{id}/cover.
 // Serves the uploaded cover image with a long cache TTL.
 func (s *Server) handleServePlaylistCover(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -578,6 +531,10 @@ func (s *Server) handleServePlaylistCover(w http.ResponseWriter, r *http.Request
 	// Validate id format: must be alphanumeric + hyphens/underscores only.
 	if !validPlaylistID(id) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid playlist id"})
+		return
+	}
+
+	if !s.allowPlaylist(w, r, id, viewPlaylist) {
 		return
 	}
 
@@ -615,20 +572,19 @@ func (s *Server) handleServePlaylistCover(w http.ResponseWriter, r *http.Request
 	http.ServeFile(w, r, found)
 }
 
-// reorderBody is the PUT /synced-playlists/{id}/tracks/order request DTO.
+// reorderBody is the PUT /playlists/{id}/tracks/order request DTO.
 type reorderBody struct {
 	Order []core.TrackKey `json:"order"`
 }
 
-// handleReorderSyncedTracks handles PUT /api/v1/synced-playlists/{id}/tracks/order.
+// handleReorderSyncedTracks handles PUT /api/v1/playlists/{id}/tracks/order.
 func (s *Server) handleReorderSyncedTracks(w http.ResponseWriter, r *http.Request) {
 	svc := s.sync()
 	if svc == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), editPlaylist) {
 		return
 	}
 	var body reorderBody
@@ -646,15 +602,16 @@ func (s *Server) handleReorderSyncedTracks(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeSongs)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }
 
-// renameSyncedBody is the PUT /synced-playlists/{id} request DTO.
+// renameSyncedBody is the PUT /playlists/{id} request DTO.
 type renameSyncedBody struct {
 	Name string `json:"name"`
 }
 
-// handleRenameSyncedPlaylist handles PUT /api/v1/synced-playlists/{id}.
+// handleRenameSyncedPlaylist handles PUT /api/v1/playlists/{id}.
 // body: {"name":"..."} → 200 core.SyncedPlaylistDetail; 400 empty name; 404 not found.
 func (s *Server) handleRenameSyncedPlaylist(w http.ResponseWriter, r *http.Request) {
 	svc := s.sync()
@@ -662,8 +619,7 @@ func (s *Server) handleRenameSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "playlist sync unavailable"})
 		return
 	}
-	if !s.playlistAccessAllowed(r, chi.URLParam(r, "id")) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
+	if !s.allowPlaylist(w, r, chi.URLParam(r, "id"), managePlaylist) {
 		return
 	}
 	var body renameSyncedBody
@@ -686,5 +642,6 @@ func (s *Server) handleRenameSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
-	writeJSON(w, http.StatusOK, det)
+	s.announcePlaylist(r, chi.URLParam(r, "id"), playlistshare.ChangeDetails)
+	s.writePlaylist(w, r, http.StatusOK, det)
 }

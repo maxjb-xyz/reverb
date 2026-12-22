@@ -115,6 +115,15 @@ func (q *Queries) DeleteNotificationsForUser(ctx context.Context, userID string)
 	return err
 }
 
+const deletePlaylistMembershipsForUser = `-- name: DeletePlaylistMembershipsForUser :exec
+DELETE FROM playlist_members WHERE user_id = ?
+`
+
+func (q *Queries) DeletePlaylistMembershipsForUser(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, deletePlaylistMembershipsForUser, userID)
+	return err
+}
+
 const deletePlaysForUser = `-- name: DeletePlaysForUser :exec
 DELETE FROM plays WHERE user_id = ?
 `
@@ -191,6 +200,36 @@ DELETE FROM invites WHERE created_by = ? AND used_at IS NULL
 // An open invite would let someone who was removed back in.
 func (q *Queries) DeleteUnusedInvitesByUser(ctx context.Context, createdBy sql.NullString) error {
 	_, err := q.db.ExecContext(ctx, deleteUnusedInvitesByUser, createdBy)
+	return err
+}
+
+const dropOwnerFromMovedPlaylists = `-- name: DropOwnerFromMovedPlaylists :exec
+DELETE FROM playlist_members
+WHERE user_id IN (SELECT u.id FROM users u WHERE u.is_owner = 1)
+  AND playlist_id IN (SELECT p.id FROM synced_playlists p WHERE p.owner_user_id = ?1)
+`
+
+// The server owner is about to own these, so they stop being a guest on them.
+func (q *Queries) DropOwnerFromMovedPlaylists(ctx context.Context, userID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, dropOwnerFromMovedPlaylists, userID)
+	return err
+}
+
+const forgetWhoAddedTracks = `-- name: ForgetWhoAddedTracks :exec
+UPDATE synced_playlists
+SET revision = revision + 1,
+    tracks_json = (
+      SELECT json_group_array(json(CASE WHEN json_extract(t.value, '$.addedBy') = CAST(?1 AS TEXT)
+                                        THEN json_remove(t.value, '$.addedBy') ELSE t.value END))
+      FROM (SELECT value FROM json_each(synced_playlists.tracks_json) ORDER BY key) t
+    )
+WHERE json_valid(tracks_json) AND tracks_json LIKE '%"addedBy":"' || CAST(?1 AS TEXT) || '"%'
+`
+
+// Takes the user off the songs they added, in every playlist. addedAt stays: it
+// is what marks a song as added here (see internal/playlistsync).
+func (q *Queries) ForgetWhoAddedTracks(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, forgetWhoAddedTracks, userID)
 	return err
 }
 

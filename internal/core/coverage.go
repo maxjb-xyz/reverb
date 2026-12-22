@@ -81,6 +81,10 @@ type AlbumDetailTrack struct {
 	// source — used by the FE to navigate to artist/album pages from synced rows.
 	ArtistExternalID string `json:"artistExternalId,omitempty"`
 	AlbumExternalID  string `json:"albumExternalId,omitempty"`
+	// AddedBy and AddedAt say who put a song in a playlist, and when (unix
+	// seconds). Unset on albums and on songs that came with an import.
+	AddedBy *PersonRef `json:"addedBy,omitempty"`
+	AddedAt int64      `json:"addedAt,omitempty"`
 }
 
 // AlbumDetail is the album-page response with per-track ownership.
