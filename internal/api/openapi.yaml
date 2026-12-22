@@ -577,7 +577,7 @@ paths:
               schema: { type: array, items: { $ref: "#/components/schemas/Playlist" } }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
     post:
-      summary: Create an empty playlist. Needs create_playlists.
+      summary: Create an empty playlist. Needs can_create_playlists.
       requestBody:
         required: true
         content:
@@ -594,11 +594,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: name is required }
-        "403": { description: missing create_playlists }
+        "403": { description: missing can_create_playlists }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/import:
     post:
-      summary: Copy a playlist from another service into an editable one. Needs create_playlists.
+      summary: Copy a playlist from another service into an editable one. Needs can_create_playlists.
       description: >
         Missing songs are downloaded if the caller has auto_approve. Importing the
         same playlist again refreshes the caller's own import: the source decides
@@ -620,12 +620,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: url is missing or isn't a playlist link }
-        "403": { description: missing create_playlists }
+        "403": { description: missing can_create_playlists }
         "422": { description: the playlist could not be read }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/import-synced:
     post:
-      summary: Import a playlist that keeps following its source. Needs create_playlists.
+      summary: Import a playlist that keeps following its source. Needs can_create_playlists.
       description: >
         Its songs can't be edited here, by anyone, so each sync makes it an exact
         copy of the source.
@@ -646,7 +646,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: url is missing or isn't a playlist link }
-        "403": { description: missing create_playlists }
+        "403": { description: missing can_create_playlists }
         "422": { description: the playlist could not be read }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/external/{source}/{id}:
@@ -693,14 +693,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: name is required }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
     delete:
       summary: Delete a playlist for everyone. Owner or admin.
       responses:
         "200": { description: '{"ok":true}' }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/{id}/tracks:
@@ -734,7 +734,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: bad request }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "409": { description: the playlist follows its source }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
@@ -750,7 +750,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: source and externalId are required }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "422": { description: the playlist follows its source }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
@@ -775,7 +775,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: bad request }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "409": { description: the playlist follows its source }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
@@ -805,12 +805,12 @@ paths:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
         "400": { description: missing or unsupported image }
         "409": { description: the playlist follows its source }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/{id}/copy:
     post:
-      summary: Make the caller their own editable copy. Needs create_playlists, and access to the playlist.
+      summary: Make the caller their own editable copy. Needs can_create_playlists, and access to the playlist.
       description: >
         The copy is private, doesn't follow the original and downloads nothing.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
@@ -820,7 +820,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
-        "403": { description: missing create_playlists }
+        "403": { description: missing can_create_playlists }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/{id}/sharing:
@@ -833,7 +833,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistSharing" }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
     put:
       summary: Replace who a playlist is shared with. Owner or admin.
@@ -864,7 +864,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistSharing" }
         "400": { description: "unknown person or role, someone listed twice, or the owner" }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "409": { description: "a playlist that follows its source can't have collaborators" }
   /playlists/{id}/leave:
@@ -891,7 +891,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlaylistDetail" }
-        "403": { description: "missing create_playlists, or not theirs to do" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "422": { description: the source could not be read }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
@@ -901,7 +901,7 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
         "200": { description: array of DownloadJob }
-        "403": { description: missing create_playlists or auto_approve }
+        "403": { description: missing can_create_playlists or auto_approve }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /playlists/{id}/settings:
@@ -921,12 +921,12 @@ paths:
       responses:
         "200": { description: '{"ok":true}' }
         "400": { description: bad request }
-        "403": { description: "missing create_playlists or auto_approve, or not theirs to do" }
+        "403": { description: "missing can_create_playlists or auto_approve, or not theirs to do" }
         "404": { description: "no such playlist, or not one the caller may see" }
         "503": { description: "playlists are unavailable, or the source isn't set up" }
   /people:
     get:
-      summary: Who the caller can share a playlist with. Needs create_playlists.
+      summary: Who the caller can share a playlist with. Needs can_create_playlists.
       description: >
         Every other enabled user of this server, by name. It says nothing else about
         them, on purpose.
@@ -936,7 +936,7 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Person" } }
-        "403": { description: missing create_playlists }
+        "403": { description: missing can_create_playlists }
   /downloads/batch:
     post:
       summary: Enqueue multiple downloads in one request
