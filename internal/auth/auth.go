@@ -619,7 +619,7 @@ func (s *Service) ListRoles(ctx context.Context) ([]RoleView, error) {
 	out := make([]RoleView, 0, len(rows))
 	for _, r := range rows {
 		var caps []string
-		if err := json.Unmarshal([]byte(r.Capabilities), &caps); err != nil {
+		if err := json.Unmarshal([]byte(r.Capabilities), &caps); err != nil || caps == nil {
 			caps = []string{}
 		}
 		out = append(out, RoleView{

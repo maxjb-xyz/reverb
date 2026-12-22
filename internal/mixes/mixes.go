@@ -330,6 +330,9 @@ func decode(r db.Mix) (Mix, error) {
 	if err := json.Unmarshal([]byte(r.Recipe), &m.Recipe); err != nil {
 		return m, err
 	}
+	if m.Recipe.Seeds == nil {
+		m.Recipe.Seeds = []engine.Seed{}
+	}
 	if err := json.Unmarshal([]byte(r.Items), &m.Items); err != nil {
 		m.Items = nil
 	}
@@ -346,7 +349,7 @@ func normalize(rec Recipe) (Recipe, error) {
 	if len(rec.Seeds) > MaxSeeds {
 		return rec, ErrInvalid
 	}
-	var seeds []engine.Seed
+	seeds := []engine.Seed{}
 	for _, sd := range rec.Seeds {
 		sd.ID, sd.Artist, sd.Title = strings.TrimSpace(sd.ID), strings.TrimSpace(sd.Artist), strings.TrimSpace(sd.Title)
 		switch sd.Kind {

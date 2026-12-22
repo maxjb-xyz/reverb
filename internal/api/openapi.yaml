@@ -4103,9 +4103,7 @@ components:
         isSystem: { type: boolean, description: Built in }
         capabilities:
           type: array
-          nullable: true
           items: { type: string }
-          description: Null for a role saved without a list.
       required: [id, name, isSystem, capabilities]
     RoleInput:
       type: object
@@ -5750,10 +5748,9 @@ components:
       properties:
         seeds:
           type: array
-          nullable: true
           maxItems: 10
           items: { $ref: "#/components/schemas/EngineSeed" }
-          description: Null or empty means the user's own taste.
+          description: Empty means the user's own taste.
         lane: { $ref: "#/components/schemas/EngineLane" }
         fromYear: { type: integer }
         toYear: { type: integer }
@@ -5978,10 +5975,10 @@ components:
       required: [jobIds]
     LibraryUpdatedEvent:
       type: object
-      description: "library.updated: a scan after a download finished. Both lists are null for now."
+      description: "library.updated: a scan after a download finished. Both lists are empty for now."
       properties:
-        artistIds: { type: array, nullable: true, items: { type: string } }
-        albumIds: { type: array, nullable: true, items: { type: string } }
+        artistIds: { type: array, items: { type: string } }
+        albumIds: { type: array, items: { type: string } }
       required: [artistIds, albumIds]
     RequestEvent:
       type: object

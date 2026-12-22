@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +119,17 @@ func TestUpdateRoleEmptyNameReturns400(t *testing.T) {
 	rr = doPATCH(t, srv, "/api/v1/roles/"+created.ID, tok, `{"name":"","capabilities":["can_create_playlists"]}`)
 	if rr.Code != 400 {
 		t.Fatalf("update role empty name = %d, want 400 (body: %s)", rr.Code, rr.Body)
+	}
+}
+
+func TestRoleWithoutCapabilitiesListsNone(t *testing.T) {
+	srv := newTestServer(t)
+	mustSetupOwner(t, srv, "owner", "pw123456")
+	tok := mustLogin(t, srv, "owner", "pw123456")
+	if rr := doPOST(t, srv, "/api/v1/roles", tok, `{"name":"Guest"}`); rr.Code != 201 {
+		t.Fatal(rr.Code, rr.Body)
+	}
+	if rr := doGET(t, srv, "/api/v1/roles", tok); strings.Contains(rr.Body.String(), "null") {
+		t.Fatalf("null in %s", rr.Body)
 	}
 }
