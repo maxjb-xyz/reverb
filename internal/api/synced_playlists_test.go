@@ -715,8 +715,16 @@ func TestServePlaylistCoverHappyPath(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
 		t.Fatalf("Content-Type = %q, want image/png", ct)
 	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000" {
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=31536000" {
 		t.Fatalf("Cache-Control = %q", cc)
+	}
+	tag := rec.Header().Get("ETag")
+	again := send(srv, http.MethodGet, "/api/v1/playlists/pl-1/cover", "", func(r *http.Request) {
+		r.AddCookie(cookie)
+		r.Header.Set("If-None-Match", tag)
+	})
+	if tag == "" || again.Code != http.StatusNotModified {
+		t.Fatalf("revalidating with ETag %q = %d, want 304", tag, again.Code)
 	}
 }
 

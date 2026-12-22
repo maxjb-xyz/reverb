@@ -299,6 +299,7 @@ func (s *Server) Handler() http.Handler { return s.router }
 func (s *Server) routes() {
 	s.router.Use(middleware.Recoverer)
 	s.router.Use(s.securityHeaders)
+	s.router.Use(compress)
 
 	s.router.Route("/api/v1", func(r chi.Router) {
 		// Reject cross-origin state-changing requests (defense-in-depth over the
@@ -337,6 +338,8 @@ func (s *Server) routes() {
 			pr.Patch("/account/profile", s.handleChangeUsername)
 			pr.Post("/account/password", s.handleChangePassword)
 			pr.Post("/account/logout-all", s.handleLogoutAll)
+			pr.Get("/account/sessions", s.handleListSessions)
+			pr.Delete("/account/sessions/{id}", s.handleDeleteSession)
 			pr.Get("/me", s.handleMe)
 			pr.Get("/config/pending-restart", s.handlePendingRestart)
 			pr.Get("/library/status", s.handleLibraryStatus)

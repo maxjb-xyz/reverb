@@ -58,11 +58,14 @@ func isStateChanging(method string) bool {
 //
 // Requests that carry neither header (curl, native apps, server-to-server) are
 // allowed through: those clients cannot be driven by a malicious web page, which
-// is the only threat CSRF describes. Dev mode is skipped because the Vite dev
+// is the only threat CSRF describes. So are requests with a bearer token and no
+// session cookie: a page elsewhere can't know the token, and setting that header
+// needs a CORS preflight this server never approves. Send the cookie too and the
+// check applies as usual. Dev mode is skipped because the Vite dev
 // server issues cross-origin XHRs during local development.
 func (s *Server) csrfGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.deps.Dev || !isStateChanging(r.Method) {
+		if s.deps.Dev || !isStateChanging(r.Method) || bearerOnly(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -76,6 +79,13 @@ func (s *Server) csrfGuard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bearerOnly reports whether the request carries a bearer token and no session
+// cookie.
+func bearerOnly(r *http.Request) bool {
+	_, err := r.Cookie(sessionCookie)
+	return err != nil && bearerToken(r) != ""
 }
 
 // sameHost reports whether rawURL's host (host:port) equals the request Host.

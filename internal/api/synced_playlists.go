@@ -601,7 +601,10 @@ func (s *Server) handleServePlaylistCover(w http.ResponseWriter, r *http.Request
 		ct = "image/webp"
 	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "public, max-age=31536000")
+	w.Header().Set("Cache-Control", "private, max-age=31536000")
+	if fi, err := os.Stat(found); err == nil {
+		w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()))
+	}
 	http.ServeFile(w, r, found)
 }
 

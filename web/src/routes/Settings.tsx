@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '../components/ui'
 import { useAuthStore, isManagerCaps } from '../lib/authStore'
-import { changePassword, changeUsername, logoutAll } from '../lib/accountApi'
+import { changePassword, changeUsername, logoutAll, SESSIONS_KEY } from '../lib/accountApi'
 import { ApiError } from '../lib/api'
 import { IntegrationsSection } from '../components/account/IntegrationsSection'
+import { SignedInSection } from '../components/account/SignedInSection'
 import { AppearanceSection } from '../components/account/AppearanceSection'
 import { PlaybackSection } from '../components/account/PlaybackSection'
 import { RecommendationsSection } from '../components/account/RecommendationsSection'
@@ -54,6 +56,7 @@ export default function Settings() {
 
   const isManager = useAuthStore((s) => isManagerCaps(s.me?.capabilities))
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   // The section lives in the URL (/settings/security) so it can be linked to
   // and survives a reload. Unknown or not-permitted sections fall back to Profile.
   const requested = useLocation().pathname.split('/')[2] ?? 'profile'
@@ -361,11 +364,13 @@ export default function Settings() {
               </div>
             </div>
             <div className="flex-none">
-              <Button variant="secondary" onClick={() => void logoutAll()}>
+              <Button variant="secondary" onClick={() => void logoutAll().then(() => queryClient.invalidateQueries({ queryKey: SESSIONS_KEY }))}>
                 Sign out everywhere
               </Button>
             </div>
           </div>
+
+          <SignedInSection />
         </div>
       )}
 

@@ -5,8 +5,13 @@ info:
   description: >
     Reverb is a self-hosted music app unifying a Subsonic/Navidrome library,
     Spotify search, and spotDL one-click download. All paths are served under
-    /api/v1. Session auth is a cookie issued by /setup/admin or /auth/login;
-    protected routes return 401 without it (unless auth is disabled via env).
+    /api/v1. Browsers sign in with the reverb_session cookie issued by
+    /setup/admin, /auth/login or /auth/signup. Apps send `device` to those
+    routes, get a token back, and send it as "Authorization: Bearer <token>";
+    it wins over a cookie when both are sent. Protected routes return 401
+    without either. A session lasts 30 days from when it was last used.
+    State-changing requests from another origin are refused with 403 unless
+    they carry a bearer token and no session cookie.
 servers:
   - url: /api/v1
 paths:
@@ -40,17 +45,78 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { password: { type: string } }, required: [password] }
-      responses: { "200": { description: session issued }, "400": { description: password required }, "409": { description: already set up } }
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+                password: { type: string }
+                device: { $ref: "#/components/schemas/LoginDevice" }
+              required: [username, password]
+      responses:
+        "200":
+          description: >
+            Signed in. Without `device`, the session is in the reverb_session
+            cookie and the body has no token. With `device`, the body has the
+            token and no cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        "400": { description: username or password missing or too weak, or device without a name }
+        "409": { description: already set up }
   /auth/login:
     post:
-      summary: Log in with the admin password
+      summary: Log in, as a browser (cookie) or an app (token)
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { password: { type: string } }, required: [password] }
-      responses: { "200": { description: session issued }, "401": { description: invalid } }
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+                password: { type: string }
+                device: { $ref: "#/components/schemas/LoginDevice" }
+              required: [username, password]
+      responses:
+        "200":
+          description: >
+            Signed in. Without `device`, the session is in the reverb_session
+            cookie and the body has no token. With `device`, the body has the
+            token and no cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        "400": { description: malformed body, or device without a name }
+        "401": { description: wrong username or password, or a disabled account }
+        "429": { description: too many attempts (Retry-After) }
+  /auth/signup:
+    post:
+      summary: Create an account, when open signup or an invite allows it, and sign in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+                password: { type: string }
+                invite: { type: string, description: invite code }
+                device: { $ref: "#/components/schemas/LoginDevice" }
+              required: [username, password]
+      responses:
+        "200":
+          description: >
+            Signed in. Without `device`, the session is in the reverb_session
+            cookie and the body has no token. With `device`, the body has the
+            token and no cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        "400": { description: username or password missing or too weak, or device without a name }
+        "403": { description: signup is off, or the invite is not valid }
+        "409": { description: username taken }
+        "429": { description: too many attempts (Retry-After) }
   /auth/logout:
     post:
       summary: Invalidate the current session
@@ -74,7 +140,43 @@ paths:
   /account/password:
     post:
       summary: Change the current user's password
-      responses: { "200": { description: updated }, "400": { description: invalid current or new password } }
+      responses: { "200": { description: "updated; every other session of this user is ended" }, "400": { description: invalid current or new password } }
+  /account/logout-all:
+    post:
+      summary: End all of the current user's sessions except this one
+      responses: { "200": { description: '{"ok":true}' }, "401": { description: unauthorized } }
+  /account/sessions:
+    get:
+      summary: Where the current user is signed in, most recently used first
+      responses:
+        "200":
+          description: Live sessions. Tokens are never included.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+                required: [sessions]
+        "401": { description: unauthorized }
+  /account/sessions/{id}:
+    delete:
+      summary: End one of the current user's sessions. Ending the current one signs out.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: ended
+          content:
+            application/json:
+              schema: { type: object, properties: { ok: { type: boolean } }, required: [ok] }
+        "401": { description: unauthorized }
+        "404":
+          description: no such session for this user
+          content:
+            application/json:
+              schema: { type: object, properties: { error: { type: string } }, required: [error] }
   /adapters/available:
     get:
       summary: Registered adapter types with config schemas and capabilities
@@ -242,7 +344,18 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: size, in: query, required: false, schema: { type: integer } }
-      responses: { "200": { description: image bytes } }
+        - { name: If-None-Match, in: header, required: false, schema: { type: string }, description: ETag of the copy the client has }
+      responses:
+        "200":
+          description: image bytes, privately cacheable for a day
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304": { description: the client's copy is current }
+        "404": { description: no cover }
+        "502": { description: the library could not be reached }
   /media/sign:
     post:
       summary: Make short-lived links to streams and covers
@@ -968,6 +1081,32 @@ paths:
       responses: { "200": { description: audio bytes }, "404": { description: clip not found } }
 components:
   schemas:
+    LoginDevice:
+      type: object
+      description: Send this to get a token in the reply instead of a cookie.
+      properties:
+        name: { type: string, description: "shown in the session list, cut to 64 characters" }
+        kind: { type: string, description: "icon hint: phone, tablet, desktop, web; app when omitted" }
+      required: [name]
+    SignedIn:
+      type: object
+      properties:
+        ok: { type: boolean }
+        id: { type: string, description: user id }
+        token: { type: string, description: only when device was sent }
+        expiresAt: { type: integer, description: "unix seconds, only when device was sent; use of the session moves it forward" }
+      required: [ok, id]
+    Session:
+      type: object
+      properties:
+        id: { type: string }
+        deviceName: { type: string, description: empty for sessions from before device names were kept }
+        deviceKind: { type: string }
+        createdAt: { type: integer, description: unix seconds }
+        lastUsedAt: { type: integer, description: "unix seconds, up to a minute behind" }
+        expiresAt: { type: integer, description: unix seconds }
+        current: { type: boolean, description: the session making this request }
+      required: [id, deviceName, deviceKind, createdAt, lastUsedAt, expiresAt, current]
     DJTrack:
       type: object
       properties:

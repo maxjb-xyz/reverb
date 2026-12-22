@@ -27,12 +27,17 @@ func (s *Server) handleRegistrationStatus(w http.ResponseWriter, r *http.Request
 // It respects the registration policy: open signup or invite-based only.
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Invite   string `json:"invite"`
+		Username string      `json:"username"`
+		Password string      `json:"password"`
+		Invite   string      `json:"invite"`
+		Device   *deviceBody `json:"device"`
 	}
 	if err := decode(r, &body); err != nil || body.Username == "" || body.Password == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username and password required"})
+		return
+	}
+	dev, ok := loginDevice(w, body.Device)
+	if !ok {
 		return
 	}
 	uid, err := s.deps.Auth.Signup(r.Context(), body.Username, body.Password, body.Invite)
@@ -50,7 +55,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.issueSession(w, r, uid)
+	s.issueSession(w, r, uid, dev)
 }
 
 // handleGetRegistration returns the current registration policy. Admin only.

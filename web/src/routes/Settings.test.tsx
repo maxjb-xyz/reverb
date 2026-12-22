@@ -42,6 +42,7 @@ vi.mock('../components/admin/RegistrationSection', () => ({ RegistrationSection:
 
 // ── Account API mock ──────────────────────────────────────────────────────────
 const mockChangePassword = vi.fn()
+const mockListSessions = vi.fn(async () => [] as unknown[])
 const mockChangeUsername = vi.fn()
 const mockLogoutAll = vi.fn()
 
@@ -49,6 +50,8 @@ vi.mock('../lib/accountApi', () => ({
   changePassword: (...args: unknown[]) => mockChangePassword(...args),
   changeUsername: (...args: unknown[]) => mockChangeUsername(...args),
   logoutAll: (...args: unknown[]) => mockLogoutAll(...args),
+  SESSIONS_KEY: ['account', 'sessions'],
+  listSessions: () => mockListSessions(),
 }))
 
 // ── Scrobble (Last.fm) mock ───────────────────────────────────────────────────
@@ -318,6 +321,14 @@ describe('Settings — Sessions tab', () => {
     openSessionsTab()
     fireEvent.click(screen.getByRole('button', { name: /sign out everywhere/i }))
     await waitFor(() => expect(mockLogoutAll).toHaveBeenCalled())
+  })
+
+  it('lists where you are signed in, and reloads after signing out everywhere', async () => {
+    openSessionsTab()
+    expect(screen.getByRole('heading', { name: /where you're signed in/i })).toBeInTheDocument()
+    await waitFor(() => expect(mockListSessions).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /sign out everywhere/i }))
+    await waitFor(() => expect(mockListSessions).toHaveBeenCalledTimes(2))
   })
 })
 
