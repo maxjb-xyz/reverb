@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,12 +79,26 @@ func (c *Client) buildURL(endpoint string, params url.Values) string {
 func (c *Client) RawGet(ctx context.Context, endpoint string, params url.Values, rangeHeader string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.buildURL(endpoint, params), nil)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(endpoint, err)
 	}
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
-	return c.http.Do(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, withoutURL(endpoint, err)
+	}
+	return resp, nil
+}
+
+// withoutURL names the endpoint in place of the address, which carries the
+// login token.
+func withoutURL(endpoint string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("subsonic %s: %w", endpoint, err)
 }
 
 // GetJSON performs RawGet, decodes the subsonic-response envelope, validates the
