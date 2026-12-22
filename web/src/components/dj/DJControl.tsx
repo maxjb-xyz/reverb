@@ -51,12 +51,12 @@ export function DJControl({ look = 'bar' }: { look?: 'bar' | 'mini' }) {
         className={[
           'rvb-press inline-flex items-center gap-1 rounded-full font-bold tracking-tight transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60',
-          mini ? 'h-11 px-3 text-sm' : 'h-7 px-2.5 text-xs',
+          mini ? 'h-11 px-3 text-sm' : 'h-7 px-1.5 text-xs xl:px-2.5',
           active ? 'bg-accent text-on-accent hover:brightness-110' : 'text-text-secondary hover:text-text-primary hover:bg-white/[.06]',
         ].join(' ')}
       >
         <Icon name="mic" className="w-3.5 h-3.5" />
-        DJ
+        <span className={mini ? undefined : 'hidden xl:inline'}>DJ</span>
       </button>
 
       {/* What the DJ just said, while the controls are closed */}

@@ -260,16 +260,17 @@ export function PlayerBar() {
             )}
           </div>
         )}
-        {current && <NotForMeMenu track={current} className="flex-none" />}
+        {/* Below xl these two would push the title out. */}
+        {current && <NotForMeMenu track={current} className="hidden flex-none xl:inline-grid" />}
         {current && (
-          <RadioButton look="icon" label="Song radio" className="flex-none" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
+          <RadioButton look="icon" label="Song radio" className="hidden flex-none xl:inline-grid" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
         )}
       </div>
 
       {/* ── CENTER: transport + scrubber ────────────────────────────────── */}
       <div className="relative z-10 flex flex-col items-center gap-2">
         {/* Transport row */}
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-2 lg:gap-5">
           <IconButton
             name="shuffle"
             disabled={!current}
@@ -324,7 +325,7 @@ export function PlayerBar() {
       </div>
 
       {/* ── RIGHT: queue + volume ───────────────────────────────────────── */}
-      <div className="relative z-10 flex items-center justify-end gap-1.5 pr-2 lg:gap-3">
+      <div className="relative z-10 flex items-center justify-end gap-1.5 pr-2 xl:gap-3">
         <DJControl />
         {current && hasLyrics && (
           <IconButton
@@ -361,7 +362,7 @@ export function PlayerBar() {
             value={volume}
             aria-label="Volume"
             onChange={(e) => setVolume(Number(e.target.value))}
-            className="rvb-range h-1 w-14 rounded-full lg:w-24 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="rvb-range hidden h-1 w-14 rounded-full lg:block xl:w-24 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             style={{
               background: `linear-gradient(to right, rgb(var(--color-accent)) ${volume * 100}%, var(--border-subtle) ${volume * 100}%)`,
             }}
