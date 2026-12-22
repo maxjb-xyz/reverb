@@ -11,6 +11,8 @@ import { useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import { usePendingPlay } from './pendingPlayStore'
 import { handlePlaybackFrame, setPlaybackTransport } from './playbackSession'
+import { applyLikesEvent, onLikesChanged, refreshLikes, resetLikes } from './likesStore'
+import type { LikesChangedEvent } from './likesApi'
 import type { DownloadEvent, DownloadRemovedEvent, LibraryUpdatedEvent, QueueStateEvent, RealtimeEvent, Track } from './types'
 
 // trackFromJob synthesizes a minimal library Track for play-when-ready auto-play,
@@ -107,6 +109,10 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           useLibraryRevision.getState().bump()
           break
         }
+        case 'likes.changed': {
+          applyLikesEvent(frame.payload as LikesChangedEvent)
+          break
+        }
         case 'download.queue': {
           useDownloads.getState().setPaused((frame.payload as QueueStateEvent).paused)
           break
@@ -141,7 +147,22 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
       }
     }
 
+    // Likes lists follow every change, a few at a time when many come at once.
+    let likesTimer: ReturnType<typeof setTimeout> | null = null
+    const stopLikes = onLikesChanged(() => {
+      likesTimer ??= setTimeout(() => {
+        likesTimer = null
+        void qc.invalidateQueries({ queryKey: ['likes'] })
+        // A like clears a thumbs-down.
+        void qc.invalidateQueries({ queryKey: ['taste'] })
+      }, 300)
+    })
+    let openedBefore = false
+
     function onOpen() {
+      // Changes made while the connection was down were missed.
+      if (openedBefore) refreshLikes()
+      openedBefore = true
       // Join the account's listening session as a device.
       setPlaybackTransport((f) => {
         conn.send(f)
@@ -178,6 +199,9 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
 
     const conn = new RealtimeConnection({ onEvent, onOpen, onClose }, makeSocket)
     return () => {
+      stopLikes()
+      if (likesTimer) clearTimeout(likesTimer)
+      resetLikes() // the shell goes away on sign-out
       setPlaybackTransport(null)
       conn.close()
     }
