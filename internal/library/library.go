@@ -45,6 +45,25 @@ type IndexedTrack struct {
 	Year    int
 	Genres  []string
 	AddedAt int64 // unix seconds; 0 when the server doesn't say
+	// AlbumArtist and AlbumArtistID are who the album is by; empty when the
+	// server doesn't say.
+	AlbumArtist   string
+	AlbumArtistID string
+	// ArtistRefs are the track's and album's artists one by one, for servers
+	// that list them. Artist may be a joined name such as "A • B".
+	ArtistRefs []ArtistRef
+}
+
+// ArtistRef is a library artist's id and name.
+type ArtistRef struct {
+	ID   string
+	Name string
+}
+
+// PagedSearcher is an OPTIONAL capability: Search with a page size and offset,
+// applied to tracks, albums and artists alike.
+type PagedSearcher interface {
+	SearchPage(ctx context.Context, q string, types []core.EntityType, limit, offset int) (core.SearchResults, error)
 }
 
 // TrackWalker is an OPTIONAL capability: visit every track in the library in

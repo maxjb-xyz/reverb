@@ -100,6 +100,20 @@ func mapIndexed(c childDTO) library.IndexedTrack {
 	if len(t.Genres) == 0 {
 		t.Genres = appendGenres(nil, c.Genre)
 	}
+	for _, ref := range [][]artistRefDTO{c.Artists, c.AlbumArtists} {
+		for _, a := range ref {
+			if a.ID != "" && a.Name != "" {
+				t.ArtistRefs = append(t.ArtistRefs, library.ArtistRef{ID: a.ID, Name: a.Name})
+			}
+		}
+	}
+	t.AlbumArtist = c.DisplayAlbumArtist
+	if len(c.AlbumArtists) > 0 {
+		t.AlbumArtistID = c.AlbumArtists[0].ID
+		if t.AlbumArtist == "" {
+			t.AlbumArtist = c.AlbumArtists[0].Name
+		}
+	}
 	if c.Created != "" {
 		if ts, err := time.Parse(time.RFC3339, c.Created); err == nil {
 			t.AddedAt = ts.Unix()
