@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/maxjb-xyz/reverb/internal/core"
@@ -120,7 +124,9 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, lib library
 
 // serveCover is the shared adapter-calling body for handleCover and its
 // canonical-id resolution path. Cache-Control is set after the adapter call
-// (consistent with the original handler's placement).
+// (consistent with the original handler's placement). It is private: covers need
+// a login, so a shared cache must not keep them. The ETag is a hash of the
+// image, so a stale copy costs a 304 instead of the whole picture.
 func (s *Server) serveCover(w http.ResponseWriter, r *http.Request, lib library.LibraryAdapter, backendID string, size int) {
 	cover, err := lib.CoverArt(r.Context(), backendID, size)
 	if err != nil {
@@ -135,7 +141,24 @@ func (s *Server) serveCover(w http.ResponseWriter, r *http.Request, lib library.
 	if cover.ContentType != "" {
 		w.Header().Set("Content-Type", cover.ContentType)
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, cover.Body)
+	img, err := io.ReadAll(io.LimitReader(cover.Body, maxHashedCover+1))
+	if err != nil {
+		w.Header().Del("Content-Type")
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "could not read cover"})
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if len(img) > maxHashedCover {
+		// Too big to hold in memory: pass it through without an ETag.
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(img), cover.Body))
+		return
+	}
+	sum := sha256.Sum256(img)
+	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	// ServeContent answers If-None-Match with a 304.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(img))
 }
+
+// maxHashedCover is the largest cover buffered to compute its ETag.
+const maxHashedCover = 16 << 20

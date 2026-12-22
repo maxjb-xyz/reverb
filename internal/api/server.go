@@ -292,6 +292,7 @@ func (s *Server) Handler() http.Handler { return s.router }
 func (s *Server) routes() {
 	s.router.Use(middleware.Recoverer)
 	s.router.Use(s.securityHeaders)
+	s.router.Use(compress)
 
 	s.router.Route("/api/v1", func(r chi.Router) {
 		// Reject cross-origin state-changing requests (defense-in-depth over the
