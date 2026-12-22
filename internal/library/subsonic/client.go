@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/maxjb-xyz/reverb/internal/core"
 )
 
 const (
@@ -145,6 +147,16 @@ type apiError struct {
 
 func (e *apiError) Error() string {
 	return fmt.Sprintf("subsonic %s: error %d: %s", e.endpoint, e.code, e.message)
+}
+
+// notFound marks the server's "no such id" as core.ErrLibraryItemNotFound and
+// leaves other errors as they are.
+func notFound(err error) error {
+	var ae *apiError
+	if errors.As(err, &ae) && ae.code == codeNotFound {
+		return fmt.Errorf("%w: %w", err, core.ErrLibraryItemNotFound)
+	}
+	return err
 }
 
 func (c *Client) Ping(ctx context.Context) error {

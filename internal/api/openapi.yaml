@@ -425,8 +425,11 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Artist" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The library has no such artist
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "502":
-          description: The library did not answer, or has no such artist
+          description: The library did not answer
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "503":
           description: No library configured
@@ -498,8 +501,11 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The library has no such album
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "502":
-          description: The library did not answer, or has no such album
+          description: The library did not answer
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "503":
           description: No library configured

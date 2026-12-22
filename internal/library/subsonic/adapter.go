@@ -2,7 +2,6 @@ package subsonic
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -223,10 +222,10 @@ func (a *Adapter) GetArtist(ctx context.Context, id string) (core.Artist, error)
 	params.Set("id", id)
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getArtist", params, &resp); err != nil {
-		return core.Artist{}, err
+		return core.Artist{}, notFound(err)
 	}
 	if resp.Artist == nil {
-		return core.Artist{}, fmt.Errorf("subsonic getArtist %q: empty response", id)
+		return core.Artist{}, fmt.Errorf("subsonic getArtist %q: empty response: %w", id, core.ErrLibraryItemNotFound)
 	}
 	return mapArtist(resp.Artist.artistDTO), nil
 }
@@ -236,10 +235,10 @@ func (a *Adapter) GetAlbum(ctx context.Context, id string) (core.Album, error) {
 	params.Set("id", id)
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getAlbum", params, &resp); err != nil {
-		return core.Album{}, err
+		return core.Album{}, notFound(err)
 	}
 	if resp.Album == nil {
-		return core.Album{}, fmt.Errorf("subsonic getAlbum %q: empty response", id)
+		return core.Album{}, fmt.Errorf("subsonic getAlbum %q: empty response: %w", id, core.ErrLibraryItemNotFound)
 	}
 	return mapAlbum(resp.Album.albumDTO), nil
 }
@@ -494,11 +493,7 @@ func (a *Adapter) SourceFile(ctx context.Context, trackID string) (library.Sourc
 	params.Set("id", trackID)
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getSong", params, &resp); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.code == codeNotFound {
-			return library.SourceFile{}, fmt.Errorf("%w: %w", err, core.ErrLibraryItemNotFound)
-		}
-		return library.SourceFile{}, err
+		return library.SourceFile{}, notFound(err)
 	}
 	song := resp.Song
 	if song == nil {

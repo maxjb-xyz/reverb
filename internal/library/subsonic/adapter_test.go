@@ -454,3 +454,31 @@ func TestGetAlbumsPage_AsksForTheRightPage(t *testing.T) {
 		}
 	}
 }
+
+func TestGetArtistAndAlbum_UnknownID(t *testing.T) {
+	reply := `{"subsonic-response":{"status":"failed","error":{"code":70,"message":"not found"}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(reply))
+	}))
+	t.Cleanup(srv.Close)
+	a := New().WithHTTPClient(srv.Client())
+	if err := a.Init(map[string]any{"url": srv.URL, "username": "u", "password": "p"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		_, arErr := a.GetArtist(context.Background(), "x")
+		_, alErr := a.GetAlbum(context.Background(), "x")
+		for _, err := range []error{arErr, alErr} {
+			if err == nil || errors.Is(err, core.ErrLibraryItemNotFound) != want {
+				t.Errorf("%s: err = %v, not found should be %v", reply, err, want)
+			}
+		}
+	}
+	check(true)
+	reply = `{"subsonic-response":{"status":"ok"}}`
+	check(true)
+	// A refused login says nothing about the id.
+	reply = `{"subsonic-response":{"status":"failed","error":{"code":40,"message":"Wrong username or password"}}}`
+	check(false)
+}
