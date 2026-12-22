@@ -144,7 +144,7 @@ func (s *Service) checkSource(ctx context.Context, src Source) error {
 			log.Printf("follow: %s: releases of %q: %v", name, a.Name, err)
 			link.Failures++
 			link.NextCheckAt = s.now().Add(s.spread(backoff(int(link.Failures), s.opt.Interval))).Unix()
-			if err := s.saveLink(ctx, s.q, link); err != nil {
+			if _, err := s.saveLink(ctx, s.q, link); err != nil {
 				return err
 			}
 			o := s.down[name]
@@ -176,8 +176,11 @@ func (s *Service) spread(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.9 + 0.2*s.jitter()))
 }
 
-func (s *Service) saveLink(ctx context.Context, q *db.Queries, l db.FollowedArtistSource) error {
-	return q.UpsertFollowedArtistSource(ctx, db.UpsertFollowedArtistSourceParams(l))
+// saveLink reports false when the link was changed meanwhile, so what was found
+// out is about somebody else. The artist is due again then.
+func (s *Service) saveLink(ctx context.Context, q *db.Queries, l db.FollowedArtistSource) (bool, error) {
+	n, err := q.UpsertFollowedArtistSource(ctx, db.UpsertFollowedArtistSourceParams(l))
+	return n > 0, err
 }
 
 // call paces one request to a source and gives it a time limit.
@@ -213,7 +216,8 @@ func (s *Service) checkArtist(ctx context.Context, src Source, a db.FollowedArti
 				link.Failures = 1 // not looked up yet, as opposed to not there
 			}
 			link.NextCheckAt = began.Add(s.spread(wait)).Unix()
-			return s.saveLink(ctx, s.q, link)
+			_, err := s.saveLink(ctx, s.q, link)
+			return err
 		}
 		link.ExternalID, albums = ext, found
 	}
@@ -247,7 +251,7 @@ func (s *Service) checkArtist(ctx context.Context, src Source, a db.FollowedArti
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	// The write comes first: it takes the lock the rest of the reads rely on.
-	if err := s.saveLink(ctx, q, link); err != nil {
+	if ok, err := s.saveLink(ctx, q, link); err != nil || !ok {
 		return err
 	}
 	if err := s.record(ctx, q, a.ID, rels, checkedBefore, began); err != nil {

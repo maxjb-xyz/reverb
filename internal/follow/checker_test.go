@@ -543,3 +543,28 @@ func TestStartChecksSoonAfterAFollow(t *testing.T) {
 
 var _ Source = (*fakeSource)(nil)
 var _ coverage.DiscoSource = (*fakeSource)(nil)
+
+func TestFollowDuringACheckKeepsItsLink(t *testing.T) {
+	dz, sp := newSource("deezer"), newSource("spotify")
+	dz.artist("1", "Zed", album("Old", "2010-01-01"))
+	sp.artist("s1", "Zed", album("Old", "2010-01-01"))
+	order := sp.order
+	sp.order = nil // search doesn't find them there
+	w := newWorld(t, dz, sp)
+	w.follow("ann", "deezer", "1")
+	sp.onFind = func() {
+		sp.onFind = nil
+		w.follow("bob", "spotify", "s1")
+	}
+	w.run()
+	w.now = w.now.Add(2 * time.Hour)
+	w.run()
+	if sp.onFind != nil {
+		t.Fatal("nobody searched")
+	}
+	sp.order = order
+	row, err := w.st.Q().GetFollowedArtistByExternal(context.Background(), db.GetFollowedArtistByExternalParams{Source: "spotify", ExternalID: "s1"})
+	if err != nil || row.Name != "Zed" {
+		t.Fatalf("bob's link is gone: %+v %v", row, err)
+	}
+}
