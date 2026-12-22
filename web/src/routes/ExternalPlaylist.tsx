@@ -56,6 +56,7 @@ export default function ExternalPlaylist() {
               index={index}
               coverSrc={track.coverUrl || undefined}
               rightWidth="8.5rem"
+              queueable={false}
               onPlay={() => {
                 void postDownload(reqFromResult(track))
                   .then((job) => useDownloads.getState().upsert(job))

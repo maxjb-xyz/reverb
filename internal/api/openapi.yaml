@@ -263,9 +263,49 @@ paths:
       responses: { "200": { description: "{ pending: bool }" } }
   /library/search:
     get:
-      summary: Fast REST search of the local library (tracks/albums/artists)
-      parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
-      responses: { "200": { description: SearchResults } }
+      summary: >
+        Search the local library (tracks, albums, artists), best match first.
+        Words may be unfinished, accents and case don't matter, and small typos
+        are forgiven. Answered from the server's library index; from the library
+        itself while the index is being built, right after a download, or when
+        the index finds nothing.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: type, in: query, required: false, description: Only this kind of result., schema: { type: string, enum: [track, album, artist] } }
+        - { name: limit, in: query, required: false, description: Results per kind., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, required: false, description: Results to skip per kind., schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: The matches; each list may be empty
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResults" }
+        "401": { description: unauthorized }
+        "502": { description: the library did not answer, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: no library configured, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /library/changes:
+    get:
+      summary: >
+        What changed in the library since a cursor, for clients that keep a copy.
+        Leave since out to start a full sync. Apply each page (store tracks by
+        id, remove deleted ids), then ask again with its cursor; repeat at once
+        while hasMore is true, later otherwise.
+      parameters:
+        - { name: since, in: query, required: false, description: The cursor of the previous page. Opaque., schema: { type: string } }
+        - { name: limit, in: query, required: false, description: Most tracks and deletions together on one page., schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        "200":
+          description: One page, oldest change first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryChanges" }
+        "400": { description: not a cursor from this API, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503":
+          description: The library has not been indexed completely yet; try again later
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /library/artists:
     get:
       summary: List library artists
@@ -662,11 +702,106 @@ paths:
       summary: >
         Record a play for the session user. The player sends it once the song
         qualifies (half its length or four minutes), and it is queued for
-        scrobbling. Body fields are PascalCase (LibraryTrackID, Title, Artist,
-        Album, ISRC, DurationMs, MsPlayed, Completed, PlayedAt).
+        scrobbling in the same transaction. Fields are PascalCase. With a
+        ClientID the request can be repeated safely: a repeat returns the same
+        id and only raises MsPlayed and Completed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                LibraryTrackID: { type: string }
+                Title: { type: string }
+                Artist: { type: string }
+                Album: { type: string }
+                ISRC: { type: string }
+                DurationMs: { type: integer }
+                MsPlayed: { type: integer }
+                Completed: { type: boolean }
+                PlayedAt: { type: integer, description: unix seconds; 0 or omitted = now }
+                ClientID: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
       responses:
-        "200": { description: "{id: string} — the new play's id, for PATCH /plays/{id}" }
-        "400": { description: invalid request body }
+        "200":
+          description: The play's id, for PATCH /plays/{id}
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+        "400": { description: "invalid request body, or invalid fields when ClientID is set" }
+        "503": { description: play service unavailable }
+  /plays/batch:
+    post:
+      summary: >
+        Record up to 100 plays, for example those made offline. Each item stands
+        alone, so one bad item does not block the rest. Repeats are safe: an item
+        whose clientId was seen before is not stored or scrobbled again, but does
+        raise msPlayed and completed. So send the final values if they are known,
+        or send the item again with them. Old plays are accepted; those from more
+        than two weeks ago are not scrobbled, because Last.fm ignores them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                userId:
+                  type: string
+                  description: >
+                    Optional guard: who the items belong to. If it is not the
+                    session user nothing is stored and the answer is 401.
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [clientId, title, playedAt]
+                    properties:
+                      clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
+                      libraryTrackId: { type: string }
+                      title: { type: string }
+                      artist: { type: string, description: needed for scrobbling }
+                      album: { type: string }
+                      isrc: { type: string }
+                      durationMs: { type: integer }
+                      msPlayed: { type: integer }
+                      completed: { type: boolean }
+                      playedAt:
+                        type: integer
+                        description: >
+                          Start of the play in unix seconds. Before 2020 or more
+                          than 24 hours ahead of the server is rejected.
+      responses:
+        "200":
+          description: One result per item, in the order sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, clientId, status]
+                      properties:
+                        index: { type: integer, description: position in items }
+                        clientId: { type: string }
+                        status:
+                          type: string
+                          enum: [recorded, duplicate, rejected, error]
+                          description: >
+                            recorded and duplicate are done. rejected can never be
+                            stored: drop it. error is a server problem: send it again.
+                        id: { type: string, description: "the stored play's id (recorded and duplicate)" }
+                        error: { type: string }
+        "400": { description: "not valid JSON, or not 1 to 100 items" }
+        "401": { description: "not signed in, or userId is not the session user. Keep the items." }
+        "413": { description: request larger than 1 MB }
         "503": { description: play service unavailable }
   /plays/{id}:
     patch:
@@ -716,8 +851,88 @@ paths:
                 contextKind: { type: string }
                 contextId: { type: string }
                 startedAt: { type: integer, description: unix seconds; 0 or omitted = now }
+                clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "optional; makes a repeat safe" }
               required: [title, artist, msPlayed, outcome]
-      responses: { "204": { description: recorded }, "400": { description: invalid }, "503": { description: taste service unavailable } }
+      responses:
+        "200":
+          description: Recorded, or recorded before (when clientId was sent)
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+        "204": { description: recorded (no clientId) }
+        "400": { description: invalid }
+        "503": { description: taste service unavailable }
+  /listens/batch:
+    post:
+      summary: >
+        Record up to 100 listens, for example those made offline. Each item
+        stands alone. An item whose clientId was seen before is not stored again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                userId:
+                  type: string
+                  description: >
+                    Optional guard: who the items belong to. If it is not the
+                    session user nothing is stored and the answer is 401.
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [clientId, title, outcome, startedAt]
+                    properties:
+                      clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
+                      libraryTrackId: { type: string }
+                      title: { type: string }
+                      artist: { type: string }
+                      album: { type: string }
+                      isrc: { type: string }
+                      durationMs: { type: integer }
+                      msPlayed: { type: integer }
+                      outcome: { type: string, enum: [completed, skip_early, skip_late, stopped] }
+                      contextKind: { type: string }
+                      contextId: { type: string }
+                      startedAt:
+                        type: integer
+                        description: >
+                          Unix seconds. Before 2020 or more than 24 hours ahead
+                          of the server is rejected.
+      responses:
+        "200":
+          description: One result per item, in the order sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, clientId, status]
+                      properties:
+                        index: { type: integer, description: position in items }
+                        clientId: { type: string }
+                        status:
+                          type: string
+                          enum: [recorded, duplicate, rejected, error]
+                          description: >
+                            recorded and duplicate are done. rejected can never be
+                            stored: drop it. error is a server problem: send it again.
+                        id: { type: string, description: "the stored listen's id (recorded and duplicate)" }
+                        error: { type: string }
+        "400": { description: "not valid JSON, or not 1 to 100 items" }
+        "401": { description: "not signed in, or userId is not the session user. Keep the items." }
+        "413": { description: request larger than 1 MB }
+        "503": { description: taste service unavailable }
   /taste/profile:
     get:
       summary: The session user's top artists and tracks by taste score, plus counts.
@@ -981,7 +1196,7 @@ paths:
 
         The same socket carries the account's listening session (one per
         account, Spotify Connect style). A client joins as a device by sending
-        playback.hello {id,name,kind}. It may then send playback.claim (State:
+        playback.hello {id,name,kind,features?}. It may then send playback.claim (State:
         "I started playing here", makes it the active device), playback.state
         (State, only from the active device), playback.command ({action,...},
         relayed to the active device) and playback.transfer {deviceId,play}.
@@ -991,6 +1206,16 @@ paths:
         playback.command to the active device. State is {queue,index,positionMs,
         playing,shuffle,repeat,volume,updatedAt}; queues are capped at 1000 tracks
         and frames at 1 MiB. See internal/playback.
+
+        Command actions: play, pause, toggle, next, prev, seek {positionMs},
+        setVolume {volume}, toggleShuffle, cycleRepeat, jumpTo {index},
+        playTracks {tracks,index,context}, enqueue {track} or {tracks} (add to
+        the end), enqueueNext {track} or {tracks} (add right after the current
+        track, in order, also while shuffling), removeAt {index} and
+        moveItem {from,to}. A device that understands enqueueNext, and enqueue
+        with tracks, lists "queueBatch" in features; each entry in
+        playback.session devices carries its features. Send other devices only
+        enqueue {track}, one track at a time: they ignore the rest.
       responses:
         "101": { description: Switching Protocols (WebSocket upgrade) }
         "401": { description: unauthorized }
@@ -1160,6 +1385,90 @@ components:
         expiresAt: { type: integer, description: unix seconds }
         current: { type: boolean, description: the session making this request }
       required: [id, deviceName, deviceKind, createdAt, lastUsedAt, expiresAt, current]
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+      required: [error]
+    ReplayGain:
+      type: object
+      description: Loudness data from the file's tags. Values the file lacks are left out.
+      properties:
+        trackGain: { type: number, description: dB }
+        trackPeak: { type: number, description: "linear, 1.0 is full scale" }
+        albumGain: { type: number, description: dB }
+        albumPeak: { type: number, description: "linear, 1.0 is full scale" }
+    Track:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        albumId: { type: string }
+        album: { type: string }
+        artistId: { type: string }
+        artist: { type: string }
+        coverArtId: { type: string }
+        trackNumber: { type: integer }
+        discNumber: { type: integer }
+        durationMs: { type: integer }
+        bitRate: { type: integer, description: kbit/s }
+        suffix: { type: string, description: "file format, e.g. flac" }
+        contentType: { type: string }
+        isrc: { type: string }
+        replayGain: { $ref: "#/components/schemas/ReplayGain" }
+      required: [id, title, albumId, album, artistId, artist, coverArtId, trackNumber, discNumber, durationMs, bitRate, suffix, contentType]
+    SyncTrack:
+      allOf:
+        - { $ref: "#/components/schemas/Track" }
+        - type: object
+          properties:
+            albumArtist: { type: string }
+            albumArtistId: { type: string }
+            year: { type: integer, description: 0 when unknown }
+            genres: { type: array, items: { type: string } }
+            addedAt: { type: integer, description: "unix seconds, 0 when unknown" }
+          required: [year, genres, addedAt]
+    LibraryChanges:
+      type: object
+      properties:
+        tracks: { type: array, description: Tracks added or changed, items: { $ref: "#/components/schemas/SyncTrack" } }
+        deleted: { type: array, description: Ids of tracks that left the library, items: { type: string } }
+        cursor: { type: string, description: Pass as since next time }
+        hasMore: { type: boolean }
+        reset:
+          type: boolean
+          description: >
+            True when the cursor could not be continued (it is too old, or the
+            server now uses another library). Drop the local copy first; this
+            page is the first page of a new full sync.
+      required: [tracks, deleted, cursor, hasMore, reset]
+    SearchResults:
+      type: object
+      properties:
+        tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        albums:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              artistId: { type: string }
+              artist: { type: string }
+              coverArtId: { type: string }
+              year: { type: integer }
+              songCount: { type: integer }
+              durationMs: { type: integer }
+        artists:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              coverArtId: { type: string }
+              albumCount: { type: integer }
+      required: [tracks, albums, artists]
     DJTrack:
       type: object
       properties:

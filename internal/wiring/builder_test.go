@@ -71,6 +71,9 @@ func TestBuilderBuildEmpty(t *testing.T) {
 	if bundle.Library != nil {
 		t.Fatal("expected nil library with no instances")
 	}
+	if bundle.LibraryIdentity != "external" {
+		t.Fatalf("library identity = %q, want external", bundle.LibraryIdentity)
+	}
 	if bundle.Aggregator != nil {
 		t.Fatal("expected nil aggregator with no instances")
 	}

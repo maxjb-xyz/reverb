@@ -397,3 +397,52 @@ func TestHubCommandReachesActiveDevice(t *testing.T) {
 		t.Fatal("invalid command delivered")
 	}
 }
+
+func TestQueueCommandsCarryOneOrManyTracks(t *testing.T) {
+	h, _, _ := newTestHub()
+	a := connect(t, h, "u", "A")
+	b := connect(t, h, "u", "B")
+	other := connect(t, h, "someone-else", "C")
+	a.Handle(MsgClaim, raw(playingState()))
+	drain(a)
+	x, y := tr("x", 1), tr("y", 1)
+	for _, action := range []string{"enqueue", "enqueueNext"} {
+		b.Handle(MsgCommand, raw(Command{Action: action, Track: &x}))
+		if got := last(t, drain(a), MsgCommand).(*Command).QueueTracks(); len(got) != 1 || got[0].ID != "x" {
+			t.Fatalf("%s one: %+v", action, got)
+		}
+		b.Handle(MsgCommand, raw(Command{Action: action, Tracks: []Track{x, y}}))
+		if got := last(t, drain(a), MsgCommand).(*Command).QueueTracks(); len(got) != 2 || got[1].ID != "y" {
+			t.Fatalf("%s many: %+v", action, got)
+		}
+		// Nothing to add, a track without an id, too many, another account.
+		bad := tr("", 1)
+		b.Handle(MsgCommand, raw(Command{Action: action}))
+		b.Handle(MsgCommand, raw(Command{Action: action, Track: &bad}))
+		b.Handle(MsgCommand, raw(Command{Action: action, Tracks: []Track{x, bad}}))
+		many := make([]Track, MaxQueue+1)
+		for i := range many {
+			many[i] = x
+		}
+		b.Handle(MsgCommand, raw(Command{Action: action, Tracks: many}))
+		other.Handle(MsgCommand, raw(Command{Action: action, Track: &x}))
+		if has(drain(a), MsgCommand) {
+			t.Fatalf("%s: an invalid command was relayed", action)
+		}
+	}
+}
+
+func TestSessionListsDeviceFeatures(t *testing.T) {
+	h, _, _ := newTestHub()
+	old := connect(t, h, "u", "old")
+	h.Connect(context.Background(), "u", DeviceInfo{ID: "new", Name: "new", Features: []string{FeatureQueueBatch}})
+	h.Connect(context.Background(), "u", DeviceInfo{ID: "odd", Name: "odd", Features: []string{""}})
+	s := last(t, drain(old), MsgSession).(Session)
+	got := map[string][]string{}
+	for _, d := range s.Devices {
+		got[d.ID] = d.Features
+	}
+	if len(got["old"]) != 0 || len(got["odd"]) != 0 || len(got["new"]) != 1 || got["new"][0] != FeatureQueueBatch {
+		t.Fatalf("features = %v", got)
+	}
+}

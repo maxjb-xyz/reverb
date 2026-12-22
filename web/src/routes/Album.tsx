@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useAlbumDetail } from '../lib/coverageApi'
 import { coverUrl } from '../lib/libraryApi'
 import { TrackRow } from '../components/ui/TrackRow'
+import { QueueMenu } from '../components/QueueMenu'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { postBatchDownload } from '../lib/downloadApi'
 import { postRequest, useRequestStore } from '../lib/requestApi'
@@ -258,6 +259,7 @@ export default function Album() {
                 }}
                 disabled={ownedTracks.length === 0}
               />
+              <QueueMenu name={album.name} tracks={ownedTracks} />
               {/* Acquisition action — ONE capability-gated, mutually-exclusive
                   button. auto_approve → "Download missing" (direct); else request
                   → "Request album" (pending); else neither. A user with both caps

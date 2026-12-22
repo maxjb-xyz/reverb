@@ -248,6 +248,17 @@ export async function installApiMocks(
   // dashboard OVERRIDE these by registering their own handlers AFTER
   // installApiMocks (Playwright matches most-recently-registered-first).
   await page.route('**/api/v1/plays', (route: Route) => route.fulfill({ status: 204, body: '' }))
+  // The outbox sends plays and listens in batches and needs a result per item.
+  await page.route(/\/api\/v1\/(plays|listens)\/batch$/, (route: Route) => {
+    const { items } = route.request().postDataJSON() as { items: { clientId: string }[] }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: items.map((it, index) => ({ index, clientId: it.clientId, status: 'recorded', id: `srv-${index}` })),
+      }),
+    })
+  })
   await page.route('**/api/v1/stats/recent**', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
   )

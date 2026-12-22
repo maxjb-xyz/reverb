@@ -26,6 +26,8 @@ type liveServices struct {
 	lib     library.LibraryAdapter
 	sources []search.SearchSource
 	dl      *download.Manager
+	// identity names the library backend behind lib.
+	identity string
 }
 
 // bundleBuilder is the seam serviceReloader builds a fresh ServiceBundle through.
@@ -88,7 +90,15 @@ func (r *serviceReloader) publishMatcher(m resolver.Rematcher) {
 
 // publishServices installs the bundle's library and search sources as live.
 func (r *serviceReloader) publishServices(b wiring.ServiceBundle) {
-	r.live.Store(&liveServices{lib: b.Library, sources: b.Sources, dl: b.Manager})
+	r.live.Store(&liveServices{lib: b.Library, sources: b.Sources, dl: b.Manager, identity: b.LibraryIdentity})
+}
+
+// libraryIdentity names the live library backend ("" before the first publish).
+func (r *serviceReloader) libraryIdentity() string {
+	if l := r.live.Load(); l != nil {
+		return l.identity
+	}
+	return ""
 }
 
 // downloadsProvider returns a func reading the live download manager (nil

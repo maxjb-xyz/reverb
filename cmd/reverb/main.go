@@ -224,13 +224,15 @@ func main() {
 	engineDeezer := deezer.New()
 	_ = engineDeezer.Init(nil)
 	engineLive := engineSources(reloader.servicesProvider(), engineDeezer, engineDeezerOn(st.Q().GetSetting))
-	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{})
+	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{Backend: reloader.libraryIdentity})
 	reloader.onReload = indexSvc.Kick
 	libChanged := make(chan struct{}, 1)
 	{
 		evs, _ := bus.Subscribe(download.TopicLibraryUpdate)
 		go func() {
 			for range evs {
+				// Search asks the library itself until the index has caught up.
+				indexSvc.MarkStale()
 				select {
 				case libChanged <- struct{}{}:
 				default:

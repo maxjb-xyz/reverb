@@ -18,24 +18,6 @@ export interface ListenInput {
   startedAt: number // unix seconds
 }
 
-/**
- * Report one listen outcome. `keepalive` lets the request outlive the page
- * (used when the tab is closing mid-song).
- */
-export async function recordListen(input: ListenInput, opts: { keepalive?: boolean } = {}): Promise<void> {
-  if (opts.keepalive) {
-    await fetch('/api/v1/listens', {
-      method: 'POST',
-      credentials: 'include',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    })
-    return
-  }
-  await api.post<null>('/listens', input)
-}
-
 export interface TasteFeedback {
   targetKind: 'track' | 'artist'
   targetKey: string

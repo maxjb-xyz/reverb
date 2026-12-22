@@ -421,14 +421,14 @@ func (s *Service) convert(ctx context.Context, name string, src Source, kbps int
 		if err != nil {
 			return 0, fmt.Errorf("fetch source: %w", err)
 		}
-		defer os.Remove(tmp)
+		defer func() { _ = os.Remove(tmp) }()
 		in = tmp
 	}
 	out, err := os.CreateTemp(s.opts.Dir, "out-*"+tmpExt)
 	if err != nil {
 		return 0, err
 	}
-	defer os.Remove(out.Name())
+	defer func() { _ = os.Remove(out.Name()) }()
 	defer out.Close()
 	if err := s.opts.Encode(ctx, in, out.Name(), kbps); err != nil {
 		return 0, err

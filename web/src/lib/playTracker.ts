@@ -1,12 +1,13 @@
 import type { PlayerState } from './audioEngine'
-import { recordPlay, type PlayInput, type PlayProgress } from './playApi'
+import type { PlayInput, PlayProgress } from './playApi'
+import { queuePlay } from './playOutbox'
 
 // Minimal interface — the real AudioEngine satisfies this; tests supply a fake.
 interface Enginelike {
   subscribe(cb: (s: PlayerState) => void): () => void
 }
 
-/** Records a qualified play; resolves to the new play's id when the server gives one. */
+/** Records a qualified play; resolves to the id to report its final time with. */
 export type RecordFn = (input: PlayInput) => Promise<string | null | void>
 /** Reports the final listened time of a recorded play. */
 export type UpdateFn = (id: string, progress: PlayProgress, keepalive: boolean) => Promise<void>
@@ -31,9 +32,10 @@ interface TrackState {
   lastWallMs: number
   playing: boolean
   msPlayed: number
+  startedAtMs: number // wall clock when listening began
   reachedEnd: boolean
   fired: boolean
-  // Set once the play is recorded: the id (null if the server sent none), and
+  // Set once the play is recorded: the id (null if there is none), and
   // what the server already knows, so updates go out only when there is news.
   playId: string | null | undefined
   idReady: Promise<string | null> | null
@@ -89,7 +91,7 @@ function qualify(state: TrackState): boolean {
  */
 export function startPlayTracker(
   engine: Enginelike,
-  recordFn: RecordFn = recordPlay,
+  recordFn: RecordFn = queuePlay,
   options: PlayTrackerOptions = {},
 ): () => void {
   const update = options.update
@@ -113,6 +115,7 @@ export function startPlayTracker(
       lastWallMs: now(),
       playing: s.playing,
       msPlayed: 0,
+      startedAtMs: now(),
       reachedEnd: false,
       fired: false,
       playId: undefined,
@@ -152,6 +155,7 @@ export function startPlayTracker(
         ...(t.isrc ? { isrc: t.isrc } : {}),
         msPlayed: t.msPlayed,
         completed,
+        playedAt: Math.floor(t.startedAtMs / 1000),
       }),
     )
       .then((id) => (typeof id === 'string' && id ? id : null))
@@ -212,6 +216,8 @@ export function startPlayTracker(
     // resume correctly from the new position).
     const listened = playing && delta > 0 && (delta < MAX_DELTA_MS || delta <= wallDelta + CLOCK_SLACK_MS)
     if (listened) {
+      // A restored song may have sat paused for hours: the play starts now.
+      if (t.msPlayed === 0) t.startedAtMs = wallNow - wallDelta
       t.msPlayed += delta
       // With crossfade on, the next song takes over crossfadeMs before the end.
       const endWindow = COMPLETE_WITHIN_MS + Math.max(0, s.crossfadeMs || 0)

@@ -1,6 +1,7 @@
 import type { PlayerState } from './audioEngine'
 import { getPlayContext, type PlayContext } from './playContext'
-import { recordListen, type ListenInput, type ListenOutcome } from './tasteApi'
+import { queueListen } from './playOutbox'
+import type { ListenInput, ListenOutcome } from './tasteApi'
 
 // Minimal interface — the real AudioEngine satisfies this; tests supply a fake.
 interface Enginelike {
@@ -58,7 +59,7 @@ function outcomeFor(c: Current): ListenOutcome {
  */
 export function startListenTracker(
   engine: Enginelike,
-  recordFn: RecordFn = recordListen,
+  recordFn: RecordFn = queueListen,
   getContext: (trackId?: string) => PlayContext = getPlayContext,
   win: Pick<Window, 'addEventListener' | 'removeEventListener'> | null = typeof window === 'undefined' ? null : window,
   now: () => number = Date.now,
@@ -83,7 +84,7 @@ export function startListenTracker(
       },
       keepalive ? { keepalive: true } : undefined,
     ).catch(() => {
-      /* taste signals are best-effort */
+      /* the outbox keeps and retries what it cannot send */
     })
   }
 

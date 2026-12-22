@@ -5,6 +5,7 @@ import { useActiveLyricLine } from '../lib/useActiveLyricLine'
 import { LyricsLines } from './lyrics/LyricsLines'
 import { AddToPlaylistMenu } from './AddToPlaylistMenu'
 import { NotForMeMenu } from './NotForMeMenu'
+import { SleepTimerButton } from './SleepTimerButton'
 import { RadioButton } from './radio/RadioButton'
 import { reasonFor } from '../lib/radio'
 import { reasonText } from '../lib/engineApi'
@@ -282,6 +283,7 @@ export function NowPlayingOverlay() {
         ) : (
           <div className="h-11 w-11" aria-hidden="true" />
         )}
+        {current && <SleepTimerButton size="md" />}
         <button
           type="button"
           aria-label="Queue"

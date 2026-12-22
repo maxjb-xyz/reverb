@@ -115,7 +115,27 @@ func mapTrack(c childDTO) core.Track {
 		Suffix:      c.Suffix,
 		ContentType: c.ContentType,
 		ISRC:        string(c.Isrc), // OpenSubsonic extension; empty on classic Subsonic
+		ReplayGain:  mapReplayGain(c.ReplayGain),
 	}
+}
+
+// mapReplayGain returns nil when the server sent no usable value. A peak of 0
+// means "not measured", so it is dropped.
+func mapReplayGain(d *replayGainDTO) *core.ReplayGain {
+	if d == nil {
+		return nil
+	}
+	rg := core.ReplayGain{TrackGain: d.TrackGain.ptr(), AlbumGain: d.AlbumGain.ptr()}
+	if d.TrackPeak.v > 0 {
+		rg.TrackPeak = d.TrackPeak.ptr()
+	}
+	if d.AlbumPeak.v > 0 {
+		rg.AlbumPeak = d.AlbumPeak.ptr()
+	}
+	if rg.TrackPeak == nil && rg.AlbumPeak == nil && d.TrackGain.v == 0 && d.AlbumGain.v == 0 {
+		return nil // nothing sent, or a server that writes zeros for "unknown"
+	}
+	return &rg
 }
 
 func mapAlbum(a albumDTO) core.Album {
@@ -165,8 +185,20 @@ func mapPlaylist(p playlistDTO) core.Playlist {
 // --- LibraryAdapter methods ---
 
 func (a *Adapter) Search(ctx context.Context, q string, types []core.EntityType) (core.SearchResults, error) {
-	params := url.Values{}
-	params.Set("query", q)
+	return a.search(ctx, url.Values{"query": {q}})
+}
+
+// SearchPage is Search with a page size and offset, applied to each kind.
+func (a *Adapter) SearchPage(ctx context.Context, q string, _ []core.EntityType, limit, offset int) (core.SearchResults, error) {
+	params := url.Values{"query": {q}}
+	for _, kind := range []string{"song", "album", "artist"} {
+		params.Set(kind+"Count", strconv.Itoa(limit))
+		params.Set(kind+"Offset", strconv.Itoa(offset))
+	}
+	return a.search(ctx, params)
+}
+
+func (a *Adapter) search(ctx context.Context, params url.Values) (core.SearchResults, error) {
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "search3", params, &resp); err != nil {
 		return core.SearchResults{}, err
@@ -349,7 +381,7 @@ func (a *Adapter) ScanStatus(ctx context.Context) (core.ScanStatus, error) {
 	if resp.ScanStatus == nil {
 		return core.ScanStatus{}, nil
 	}
-	return core.ScanStatus{Scanning: resp.ScanStatus.Scanning, Count: resp.ScanStatus.Count}, nil
+	return core.ScanStatus{Scanning: resp.ScanStatus.Scanning, Count: resp.ScanStatus.Count, LastScan: resp.ScanStatus.LastScan}, nil
 }
 
 // GetArtistsBrowse returns the full artist list (Subsonic getArtists), flattened

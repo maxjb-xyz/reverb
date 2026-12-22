@@ -27,6 +27,12 @@ vi.mock('../lib/playerStore', () => ({
     selector(mockSyncedPlayerState),
 }))
 
+const mockPlayNext = vi.fn()
+vi.mock('../lib/queueActions', () => ({
+  playNext: (...args: unknown[]) => mockPlayNext(...args),
+  addToQueue: vi.fn(),
+}))
+
 // ── syncedPlaylistApi mocks ────────────────────────────────────────────────────
 const mockUseSyncedPlaylist = vi.fn()
 const mockSyncNow = vi.fn().mockResolvedValue({})
@@ -451,6 +457,17 @@ describe('SyncedPlaylist page', () => {
     expect(screen.getByRole('combobox', { name: /sync interval/i })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: /auto-download missing/i })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument()
+  })
+
+  it('queues the owned tracks from the "…" menu', async () => {
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Play next' }))
+    expect(mockPlayNext).toHaveBeenCalledTimes(1)
+    const queued = mockPlayNext.mock.calls[0][0] as Track[]
+    expect(queued.length).toBeGreaterThan(0)
+    expect(queued.every((t) => t.id)).toBe(true)
+    expect(screen.queryByRole('menuitem', { name: 'Play next' })).toBeNull()
   })
 
   it('toggling Auto-sync calls updateSyncSettings', async () => {

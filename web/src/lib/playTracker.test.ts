@@ -477,6 +477,22 @@ describe('playTracker', () => {
       stop()
     })
 
+    it('dates a play from when listening began, not from when a paused song was restored', () => {
+      const eng = fakeEngine()
+      const record = vi.fn<(input: PlayInput) => Promise<void>>(async () => {})
+      let wall = 1_800_000_000_000
+      startPlayTracker(eng, record, { now: () => wall })
+      const t = mkTrack('r1', 60_000)
+      eng.emit({ ...baseState(), current: t, durationMs: 60_000, playing: false, currentTimeMs: 0 })
+      wall += 3_600_000 // an hour later
+      eng.emit({ ...baseState(), current: t, durationMs: 60_000, playing: true, currentTimeMs: 0 })
+      for (let pos = 1_000; pos <= 31_000; pos += 1_000) {
+        wall += 1_000
+        eng.emit({ ...baseState(), current: t, durationMs: 60_000, playing: true, currentTimeMs: pos })
+      }
+      expect(record.mock.calls[0][0].playedAt).toBe(1_800_003_600)
+    })
+
     it('still treats a jump bigger than the time that passed as a seek', () => {
       let clock = 0
       const eng = fakeEngine()

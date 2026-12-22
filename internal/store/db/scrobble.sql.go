@@ -165,6 +165,22 @@ func (q *Queries) MarkScrobbleRetry(ctx context.Context, arg MarkScrobbleRetryPa
 	return err
 }
 
+const postponeScrobble = `-- name: PostponeScrobble :exec
+UPDATE scrobble_queue
+SET next_attempt_at = ?
+WHERE id = ?
+`
+
+type PostponeScrobbleParams struct {
+	NextAttemptAt int64  `json:"next_attempt_at"`
+	ID            string `json:"id"`
+}
+
+func (q *Queries) PostponeScrobble(ctx context.Context, arg PostponeScrobbleParams) error {
+	_, err := q.db.ExecContext(ctx, postponeScrobble, arg.NextAttemptAt, arg.ID)
+	return err
+}
+
 const selectDueScrobbles = `-- name: SelectDueScrobbles :many
 SELECT id, user_id, provider, catalog_id, title, artist, album, duration_ms, played_at, status, attempts, next_attempt_at, created_at
 FROM scrobble_queue

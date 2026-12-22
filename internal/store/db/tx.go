@@ -3,19 +3,26 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
-// InTx runs fn in one transaction and rolls it all back if fn fails. Called on
-// queries already in a transaction, fn joins it.
+// InTx runs fn with queries bound to one transaction. It commits when fn
+// returns nil and rolls back otherwise. Called on queries that are already in
+// a transaction, fn simply joins it.
 //
-// Start fn with a write when it writes at all: SQLite then waits its turn up
-// front, where a transaction that reads first can be refused later.
+// Write first inside fn: a transaction that starts by reading and then writes
+// can fail with SQLITE_BUSY without waiting.
 func (q *Queries) InTx(ctx context.Context, fn func(*Queries) error) error {
-	conn, ok := q.db.(*sql.DB)
-	if !ok {
+	if _, ok := q.db.(*sql.Tx); ok {
 		return fn(q)
 	}
-	tx, err := conn.BeginTx(ctx, nil)
+	b, ok := q.db.(interface {
+		BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+	})
+	if !ok {
+		return errors.New("db: transactions not supported by this connection")
+	}
+	tx, err := b.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

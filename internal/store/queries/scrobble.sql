@@ -51,3 +51,8 @@ WHERE id = ?;
 UPDATE scrobble_queue
 SET status = 'failed'
 WHERE id = ?;
+
+-- name: PostponeScrobble :exec
+UPDATE scrobble_queue
+SET next_attempt_at = ?
+WHERE id = ?;
