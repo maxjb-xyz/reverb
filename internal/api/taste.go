@@ -15,7 +15,8 @@ var errTasteUnavailable = map[string]string{"error": "taste service unavailable"
 
 // handleListen serves POST /api/v1/listens: one finished listen (completed,
 // skipped early/late, or stopped) reported by the web player for the session
-// user. Responds 204.
+// user. Responds 204, or 200 {"id"} when the body has a clientId; repeating such
+// a request stores nothing new and answers with the same id.
 func (s *Server) handleListen(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Taste == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errTasteUnavailable)
@@ -31,8 +32,13 @@ func (s *Server) handleListen(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	if err := s.deps.Taste.RecordListen(r.Context(), cu.ID, in); err != nil {
+	id, _, err := s.deps.Taste.RecordListenOnce(r.Context(), cu.ID, in)
+	if err != nil {
 		writeTasteErr(w, err)
+		return
+	}
+	if in.ClientID != "" {
+		writeJSON(w, http.StatusOK, map[string]string{"id": id})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -653,11 +653,106 @@ paths:
       summary: >
         Record a play for the session user. The player sends it once the song
         qualifies (half its length or four minutes), and it is queued for
-        scrobbling. Body fields are PascalCase (LibraryTrackID, Title, Artist,
-        Album, ISRC, DurationMs, MsPlayed, Completed, PlayedAt).
+        scrobbling in the same transaction. Fields are PascalCase. With a
+        ClientID the request can be repeated safely: a repeat returns the same
+        id and only raises MsPlayed and Completed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                LibraryTrackID: { type: string }
+                Title: { type: string }
+                Artist: { type: string }
+                Album: { type: string }
+                ISRC: { type: string }
+                DurationMs: { type: integer }
+                MsPlayed: { type: integer }
+                Completed: { type: boolean }
+                PlayedAt: { type: integer, description: unix seconds; 0 or omitted = now }
+                ClientID: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
       responses:
-        "200": { description: "{id: string} — the new play's id, for PATCH /plays/{id}" }
-        "400": { description: invalid request body }
+        "200":
+          description: The play's id, for PATCH /plays/{id}
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+        "400": { description: "invalid request body, or invalid fields when ClientID is set" }
+        "503": { description: play service unavailable }
+  /plays/batch:
+    post:
+      summary: >
+        Record up to 100 plays, for example those made offline. Each item stands
+        alone, so one bad item does not block the rest. Repeats are safe: an item
+        whose clientId was seen before is not stored or scrobbled again, but does
+        raise msPlayed and completed. So send the final values if they are known,
+        or send the item again with them. Old plays are accepted; those from more
+        than two weeks ago are not scrobbled, because Last.fm ignores them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                userId:
+                  type: string
+                  description: >
+                    Optional guard: who the items belong to. If it is not the
+                    session user nothing is stored and the answer is 401.
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [clientId, title, playedAt]
+                    properties:
+                      clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
+                      libraryTrackId: { type: string }
+                      title: { type: string }
+                      artist: { type: string, description: needed for scrobbling }
+                      album: { type: string }
+                      isrc: { type: string }
+                      durationMs: { type: integer }
+                      msPlayed: { type: integer }
+                      completed: { type: boolean }
+                      playedAt:
+                        type: integer
+                        description: >
+                          Start of the play in unix seconds. Before 2020 or more
+                          than 24 hours ahead of the server is rejected.
+      responses:
+        "200":
+          description: One result per item, in the order sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, clientId, status]
+                      properties:
+                        index: { type: integer, description: position in items }
+                        clientId: { type: string }
+                        status:
+                          type: string
+                          enum: [recorded, duplicate, rejected, error]
+                          description: >
+                            recorded and duplicate are done. rejected can never be
+                            stored: drop it. error is a server problem: send it again.
+                        id: { type: string, description: "the stored play's id (recorded and duplicate)" }
+                        error: { type: string }
+        "400": { description: "not valid JSON, or not 1 to 100 items" }
+        "401": { description: "not signed in, or userId is not the session user. Keep the items." }
+        "413": { description: request larger than 1 MB }
         "503": { description: play service unavailable }
   /plays/{id}:
     patch:
@@ -707,8 +802,88 @@ paths:
                 contextKind: { type: string }
                 contextId: { type: string }
                 startedAt: { type: integer, description: unix seconds; 0 or omitted = now }
+                clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "optional; makes a repeat safe" }
               required: [title, artist, msPlayed, outcome]
-      responses: { "204": { description: recorded }, "400": { description: invalid }, "503": { description: taste service unavailable } }
+      responses:
+        "200":
+          description: Recorded, or recorded before (when clientId was sent)
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+        "204": { description: recorded (no clientId) }
+        "400": { description: invalid }
+        "503": { description: taste service unavailable }
+  /listens/batch:
+    post:
+      summary: >
+        Record up to 100 listens, for example those made offline. Each item
+        stands alone. An item whose clientId was seen before is not stored again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                userId:
+                  type: string
+                  description: >
+                    Optional guard: who the items belong to. If it is not the
+                    session user nothing is stored and the answer is 401.
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [clientId, title, outcome, startedAt]
+                    properties:
+                      clientId: { type: string, pattern: "^[A-Za-z0-9._:-]{8,64}$", description: "unique per user; a UUID fits" }
+                      libraryTrackId: { type: string }
+                      title: { type: string }
+                      artist: { type: string }
+                      album: { type: string }
+                      isrc: { type: string }
+                      durationMs: { type: integer }
+                      msPlayed: { type: integer }
+                      outcome: { type: string, enum: [completed, skip_early, skip_late, stopped] }
+                      contextKind: { type: string }
+                      contextId: { type: string }
+                      startedAt:
+                        type: integer
+                        description: >
+                          Unix seconds. Before 2020 or more than 24 hours ahead
+                          of the server is rejected.
+      responses:
+        "200":
+          description: One result per item, in the order sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, clientId, status]
+                      properties:
+                        index: { type: integer, description: position in items }
+                        clientId: { type: string }
+                        status:
+                          type: string
+                          enum: [recorded, duplicate, rejected, error]
+                          description: >
+                            recorded and duplicate are done. rejected can never be
+                            stored: drop it. error is a server problem: send it again.
+                        id: { type: string, description: "the stored listen's id (recorded and duplicate)" }
+                        error: { type: string }
+        "400": { description: "not valid JSON, or not 1 to 100 items" }
+        "401": { description: "not signed in, or userId is not the session user. Keep the items." }
+        "413": { description: request larger than 1 MB }
+        "503": { description: taste service unavailable }
   /taste/profile:
     get:
       summary: The session user's top artists and tracks by taste score, plus counts.

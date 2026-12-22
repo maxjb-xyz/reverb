@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/store/db"
@@ -13,6 +14,20 @@ import (
 
 // maxAttempts is the number of attempts before a queue row is permanently failed.
 const maxAttempts = 6
+
+// maxAge is how old a play may be. Last.fm ignores scrobbles from more than two
+// weeks ago, so older plays (listened to offline, or stuck in the queue) count
+// in Reverb only.
+const maxAge = 14 * 24 * time.Hour
+
+// maxAhead is how far in the future a play's time may be before it is taken for
+// a wrong clock and not scrobbled. Smaller drift is moved back to now, because
+// Last.fm ignores future times.
+const maxAhead = 24 * time.Hour
+
+// unlinkedDelay is how long a due row waits while its user has no working link.
+// Without it such rows would stay at the head of the queue and hold up everyone.
+const unlinkedDelay = time.Hour
 
 // provider is the canonical provider name for Last.fm in this service.
 const provider = "lastfm"
@@ -38,6 +53,7 @@ type Querier interface {
 	MarkScrobbleDone(ctx context.Context, id string) error
 	MarkScrobbleRetry(ctx context.Context, arg db.MarkScrobbleRetryParams) error
 	MarkScrobbleFailed(ctx context.Context, id string) error
+	PostponeScrobble(ctx context.Context, arg db.PostponeScrobbleParams) error
 }
 
 // ----------------------------------------------------------------------------
@@ -178,9 +194,24 @@ func (s *Service) NowPlaying(ctx context.Context, userID string, t Track) {
 
 // Enqueue inserts a pending queue row for the play IFF the user has an active
 // provider link. If the user has no link or their link is not active, Enqueue
-// is a no-op (returns nil).
+// is a no-op (returns nil). So is a play Last.fm would not accept: one that is
+// too old, from the future, or without a title or artist (that one would get
+// the whole submission it is part of refused).
 func (s *Service) Enqueue(ctx context.Context, userID string, p ScrobblePlay) error {
-	link, err := s.q.GetScrobbleLink(ctx, db.GetScrobbleLinkParams{
+	return s.EnqueueIn(ctx, s.q, userID, p)
+}
+
+// EnqueueIn is Enqueue on the given queries, so the caller can queue the
+// scrobble in the same transaction that stores the play.
+func (s *Service) EnqueueIn(ctx context.Context, q Querier, userID string, p ScrobblePlay) error {
+	if strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Artist) == "" {
+		return nil
+	}
+	at := s.now()
+	if p.PlayedAt < at.Add(-maxAge).Unix() || p.PlayedAt > at.Add(maxAhead).Unix() {
+		return nil
+	}
+	link, err := q.GetScrobbleLink(ctx, db.GetScrobbleLinkParams{
 		UserID:   userID,
 		Provider: provider,
 	})
@@ -194,8 +225,8 @@ func (s *Service) Enqueue(ctx context.Context, userID string, p ScrobblePlay) er
 		return nil // broken/other — no-op
 	}
 
-	now := s.now().Unix()
-	return s.q.InsertScrobbleQueue(ctx, db.InsertScrobbleQueueParams{
+	now := at.Unix()
+	return q.InsertScrobbleQueue(ctx, db.InsertScrobbleQueueParams{
 		ID:            s.idgen(),
 		UserID:        userID,
 		Provider:      provider,
@@ -204,7 +235,7 @@ func (s *Service) Enqueue(ctx context.Context, userID string, p ScrobblePlay) er
 		Artist:        p.Artist,
 		Album:         p.Album,
 		DurationMs:    int64(p.DurationMs),
-		PlayedAt:      p.PlayedAt,
+		PlayedAt:      min(p.PlayedAt, now),
 		Status:        "pending",
 		Attempts:      0,
 		NextAttemptAt: now,
@@ -272,6 +303,11 @@ func (s *Service) drainOnce(ctx context.Context, batch int) error {
 
 // processUserRows handles all due rows for a single user.
 func (s *Service) processUserRows(ctx context.Context, userID string, rows []db.ScrobbleQueue, now time.Time) error {
+	rows = s.dropExpired(ctx, rows, now)
+	if len(rows) == 0 {
+		return nil
+	}
+
 	// Look up the user's active link.
 	link, err := s.q.GetScrobbleLink(ctx, db.GetScrobbleLinkParams{
 		UserID:   userID,
@@ -279,15 +315,15 @@ func (s *Service) processUserRows(ctx context.Context, userID string, rows []db.
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// User has no link; leave rows as-is (they'll be re-examined next tick).
+			// User has no link; look again later, in case they link again.
+			s.postpone(ctx, rows, now)
 			return nil
 		}
 		return fmt.Errorf("get link: %w", err)
 	}
 	if link.Status != "active" {
-		// Link is broken — don't submit; rows will stay pending with their
-		// existing next_attempt_at values (which drainOnce set to far-future on
-		// ErrAuth, so they won't be immediately re-selected).
+		// Link is broken — don't submit; look again later.
+		s.postpone(ctx, rows, now)
 		return nil
 	}
 
@@ -365,6 +401,36 @@ func (s *Service) processUserRows(ctx context.Context, userID string, rows []db.
 		}
 	}
 	return fmt.Errorf("transient scrobble error user=%s: %w", userID, scrobbleErr)
+}
+
+// dropExpired gives up on rows that have become too old for Last.fm while they
+// waited, and returns the rest.
+func (s *Service) dropExpired(ctx context.Context, rows []db.ScrobbleQueue, now time.Time) []db.ScrobbleQueue {
+	oldest := now.Add(-maxAge).Unix()
+	kept := make([]db.ScrobbleQueue, 0, len(rows))
+	for _, r := range rows {
+		if r.PlayedAt >= oldest {
+			kept = append(kept, r)
+			continue
+		}
+		if err := s.q.MarkScrobbleFailed(ctx, r.ID); err != nil {
+			log.Printf("scrobble: MarkScrobbleFailed(expired) %s: %v", r.ID, err)
+		}
+	}
+	return kept
+}
+
+// postpone moves rows that cannot be sent yet out of the way. It is not an
+// attempt, so it does not count towards maxAttempts.
+func (s *Service) postpone(ctx context.Context, rows []db.ScrobbleQueue, now time.Time) {
+	for _, r := range rows {
+		if err := s.q.PostponeScrobble(ctx, db.PostponeScrobbleParams{
+			NextAttemptAt: now.Add(unlinkedDelay).Unix(),
+			ID:            r.ID,
+		}); err != nil {
+			log.Printf("scrobble: PostponeScrobble %s: %v", r.ID, err)
+		}
+	}
 }
 
 // backoff returns min(1h, 60s * 2^(n-1)) for attempt number n (1-based).
