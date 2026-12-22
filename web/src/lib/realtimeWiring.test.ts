@@ -171,6 +171,11 @@ describe('useRealtime', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['artist-detail'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlist'] })
 
+    // library.indexed: only the server's lists have changed.
+    invalidateSpy.mockClear()
+    s.onmessage?.(frame('library.indexed', {}))
+    expect(invalidateSpy.mock.calls).toEqual([[{ queryKey: ['library'] }]])
+
     // Unmount closes the socket.
     unmount()
     expect(s.closed).toBe(true)

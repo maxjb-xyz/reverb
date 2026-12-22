@@ -37,6 +37,10 @@ type Live func() (library.LibraryAdapter, []search.SearchSource)
 // enabled search source: "off" turns it off, anything else leaves it on.
 const SettingDeezer = "engine_deezer"
 
+// TopicIndexed is published once the index has taken in a change to the
+// library, so lists served from it are worth fetching again.
+const TopicIndexed = "library.indexed"
+
 // ErrNoWalker is returned when the library adapter can't list its tracks.
 var ErrNoWalker = errors.New("libindex: library adapter cannot list tracks")
 
@@ -73,6 +77,9 @@ type Options struct {
 	// Backend names the live library; track ids from one backend mean nothing
 	// in another. Nil: there is only ever one.
 	Backend func() string
+	// OnChange is called after a rebuild that changed the index. It must not
+	// block. May be nil.
+	OnChange func()
 }
 
 // Service builds and serves the index.
@@ -96,6 +103,9 @@ type Service struct {
 
 	wordsMu sync.Mutex
 	words   *vocabulary
+
+	moodsMu sync.Mutex
+	moods   *moodSet
 }
 
 // New constructs a Service over the app database.

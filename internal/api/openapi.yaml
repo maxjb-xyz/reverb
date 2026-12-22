@@ -308,8 +308,34 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /library/artists:
     get:
-      summary: List library artists
-      responses: { "200": { description: ok } }
+      summary: >
+        Library artists. Without parameters: all of them, as the library server
+        lists them. With any parameter: one page, sorted and filtered over the
+        whole library. Genre, years and mood keep artists with at least one
+        such song.
+      parameters:
+        - { name: sort, in: query, required: false, description: "random is a fresh shuffle on every call; it ignores offset.", schema: { type: string, enum: [title, added, random], default: title } }
+        - { $ref: "#/components/parameters/BrowseOrder" }
+        - { $ref: "#/components/parameters/BrowseQ" }
+        - { $ref: "#/components/parameters/BrowseGenre" }
+        - { $ref: "#/components/parameters/BrowseDecade" }
+        - { $ref: "#/components/parameters/BrowseYear" }
+        - { $ref: "#/components/parameters/BrowseMood" }
+        - { $ref: "#/components/parameters/BrowseLimit" }
+        - { $ref: "#/components/parameters/BrowseOffset" }
+      responses:
+        "200":
+          description: One page of artists, or all of them
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/TotalCount" }
+            X-Library-Source: { $ref: "#/components/headers/LibrarySource" }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Artist" } }
+        "400": { description: "unknown sort, order or mood, or a bad number", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "502": { description: the library did not answer, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "no library configured, or a filter that needs the index before the index is complete (then with Retry-After)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /library/artist/{id}:
     get:
       summary: One artist with albums
@@ -322,9 +348,132 @@ paths:
       responses: { "200": { description: ok }, "404": { description: not found } }
   /library/albums:
     get:
-      summary: List albums
-      parameters: [{ name: type, in: query, required: false, schema: { type: string } }]
-      responses: { "200": { description: ok } }
+      summary: >
+        Library albums. With type, size and offset: the library server's own
+        list, in orders only it knows (recent, frequent, newest, ...). With
+        sort, order, q, genre, decade, year, mood or limit: one page, sorted
+        and filtered over the whole library. An album is what the library
+        server treats as one, so a compilation is one album and two albums with
+        the same name are two. Ties are broken by id, so pages line up.
+      parameters:
+        - { name: type, in: query, required: false, description: Ignored once a browse parameter is given., schema: { type: string, default: newest, example: recent } }
+        - { name: size, in: query, required: false, description: Page size with type., schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+        - { name: sort, in: query, required: false, description: "random is a fresh shuffle on every call; it ignores offset.", schema: { type: string, enum: [added, title, artist, year, random], default: added } }
+        - { $ref: "#/components/parameters/BrowseOrder" }
+        - { $ref: "#/components/parameters/BrowseQ" }
+        - { $ref: "#/components/parameters/BrowseGenre" }
+        - { $ref: "#/components/parameters/BrowseDecade" }
+        - { $ref: "#/components/parameters/BrowseYear" }
+        - { $ref: "#/components/parameters/BrowseMood" }
+        - { $ref: "#/components/parameters/BrowseLimit" }
+        - { $ref: "#/components/parameters/BrowseOffset" }
+      responses:
+        "200":
+          description: One page of albums
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/TotalCount" }
+            X-Library-Source: { $ref: "#/components/headers/LibrarySource" }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Album" } }
+        "400": { description: "unknown sort, order or mood, or a bad number", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "502": { description: the library did not answer, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "no library configured, or a filter that needs the index before the index is complete (then with Retry-After)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /library/tracks:
+    get:
+      summary: >
+        Every song in the library in pages, sorted and filtered. Sorted by
+        artist, year or date added, songs of one album stay together in album
+        order. Until the index is complete, songs come in the library server's
+        own order whatever sort says.
+      parameters:
+        - { name: sort, in: query, required: false, description: "random is a fresh shuffle on every call; it ignores offset.", schema: { type: string, enum: [title, artist, added, year, random], default: title } }
+        - { $ref: "#/components/parameters/BrowseOrder" }
+        - { $ref: "#/components/parameters/BrowseQ" }
+        - { $ref: "#/components/parameters/BrowseGenre" }
+        - { $ref: "#/components/parameters/BrowseDecade" }
+        - { $ref: "#/components/parameters/BrowseYear" }
+        - { $ref: "#/components/parameters/BrowseMood" }
+        - { $ref: "#/components/parameters/BrowseLimit" }
+        - { $ref: "#/components/parameters/BrowseOffset" }
+      responses:
+        "200":
+          description: One page of songs
+          headers:
+            X-Total-Count: { $ref: "#/components/headers/TotalCount" }
+            X-Library-Source: { $ref: "#/components/headers/LibrarySource" }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        "400": { description: "unknown sort, order or mood, or a bad number", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "502": { description: the library did not answer, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "no library configured, or a filter that needs the index before the index is complete (then with Retry-After)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /library/genres:
+    get:
+      summary: >
+        The library's genres, the one with the most songs first. Use key as the
+        genre filter of the lists, or as the id of a genre station.
+      responses:
+        "200":
+          description: all genres
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  genres: { type: array, items: { $ref: "#/components/schemas/LibraryGenre" } }
+                required: [genres]
+        "401": { description: unauthorized }
+        "503":
+          description: The library has not been indexed completely yet; try again later
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /library/decades:
+    get:
+      summary: >
+        The decades the library has music from, newest first. Use decade as the
+        decade filter of the lists.
+      responses:
+        "200":
+          description: all decades
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  decades: { type: array, items: { $ref: "#/components/schemas/LibraryDecade" } }
+                required: [decades]
+        "401": { description: unauthorized }
+        "503":
+          description: The library has not been indexed completely yet; try again later
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /library/moods:
+    get:
+      summary: >
+        Songs grouped by how energetic the optional audio analysis heard them to
+        be. Empty without analysis, and until it covers at least 50 songs and a
+        quarter of the library.
+      responses:
+        "200":
+          description: the moods with enough songs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  moods: { type: array, items: { $ref: "#/components/schemas/LibraryMood" } }
+                required: [moods]
+        "401": { description: unauthorized }
+        "503":
+          description: The library has not been indexed completely yet; try again later
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /library/track/{id}/peaks:
     get:
       summary: Waveform peaks for a local track (computed on demand; embedded library only)
@@ -1078,6 +1227,53 @@ paths:
       summary: Delete one of the session user's plays (owner-scoped, idempotent)
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "204": { description: ok } }
+  /stats/top/tracks:
+    get:
+      summary: The session user's most played songs.
+      parameters:
+        - { name: from, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: to, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The rows
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/StatsTopRow" } } } }
+        "401": { description: unauthorized }
+  /stats/top/artists:
+    get:
+      summary: The session user's most played artists.
+      parameters:
+        - { name: from, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: to, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The rows
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/StatsTopRow" } } } }
+        "401": { description: unauthorized }
+  /stats/top/albums:
+    get:
+      summary: The session user's most played albums.
+      parameters:
+        - { name: from, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: to, in: query, required: false, description: unix seconds, schema: { type: integer } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The rows
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/StatsTopRow" } } } }
+        "401": { description: unauthorized }
+  /stats/recent:
+    get:
+      summary: The session user's latest plays.
+      parameters:
+        - { name: before, in: query, required: false, description: "Only plays before this time, unix seconds.", schema: { type: integer } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The rows
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/StatsRecentRow" } } } }
+        "401": { description: unauthorized }
   /stats/timeline:
     get:
       summary: >
@@ -1588,8 +1784,10 @@ paths:
       summary: >
         WebSocket of live events. Each frame is JSON { type, payload } where type
         is the EventBus topic (download.queued, download.progress,
-        download.complete, download.failed, library.updated). Used by the client
-        to flip a result to in-library, drive progress rings, and resync.
+        download.complete, download.failed, library.updated, library.indexed).
+        Used by the client to flip a result to in-library, drive progress rings,
+        and resync. library.indexed (empty payload) says the library lists have
+        taken in a change and are worth fetching again.
         The server closes the socket with code 1008 when its session ends (signed
         out, expired, password reset, account disabled or deleted). Don't
         reconnect with the same token then. Role changes apply without a
@@ -1763,6 +1961,22 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: audio bytes }, "404": { description: clip not found } }
 components:
+  parameters:
+    BrowseOrder: { name: order, in: query, required: false, description: "Default: desc for added and year, asc otherwise.", schema: { type: string, enum: [asc, desc] } }
+    BrowseQ: { name: q, in: query, required: false, description: "Words that must all appear in the names. The last may be unfinished.", schema: { type: string } }
+    BrowseGenre: { name: genre, in: query, required: false, description: A key from /library/genres., schema: { type: string } }
+    BrowseDecade: { name: decade, in: query, required: false, description: "The decade's first year, such as 1990.", schema: { type: integer } }
+    BrowseYear: { name: year, in: query, required: false, schema: { type: integer } }
+    BrowseMood: { name: mood, in: query, required: false, description: A key from /library/moods., schema: { type: string, enum: [calm, easygoing, energetic] } }
+    BrowseLimit: { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+    BrowseOffset: { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+  headers:
+    TotalCount:
+      description: How many rows the whole list has. Missing when only the library server knows; then a page shorter than its limit is the last.
+      schema: { type: integer }
+    LibrarySource:
+      description: "index, or library while the index is not complete and the library server answers instead."
+      schema: { type: string, enum: [index, library] }
   schemas:
     LoginDevice:
       type: object
@@ -1995,32 +2209,92 @@ components:
             server now uses another library). Drop the local copy first; this
             page is the first page of a new full sync.
       required: [tracks, deleted, cursor, hasMore, reset]
+    Album:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        artistId: { type: string }
+        artist: { type: string }
+        coverArtId: { type: string }
+        year: { type: integer, description: 0 when unknown }
+        songCount: { type: integer }
+        durationMs: { type: integer }
+      required: [id, name, artistId, artist, coverArtId, year, songCount, durationMs]
+    Artist:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        coverArtId: { type: string }
+        albumCount: { type: integer }
+      required: [id, name, coverArtId, albumCount]
+    LibraryRef:
+      type: object
+      description: Where the row's names were found in the library. Fields are left out when they weren't.
+      properties:
+        libraryAlbumId: { type: string }
+        libraryArtistId: { type: string }
+        libraryCoverId: { type: string }
+    StatsTopRow:
+      allOf:
+        - { $ref: "#/components/schemas/LibraryRef" }
+        - type: object
+          properties:
+            CatalogID: { type: string }
+            Title: { type: string }
+            Artist: { type: string }
+            Album: { type: string }
+            Source: { type: string }
+            ExternalID: { type: string }
+            CoverURL: { type: string }
+            ArtistExternalID: { type: string }
+            AlbumExternalID: { type: string }
+            Plays: { type: integer }
+            MsPlayed: { type: integer }
+    StatsRecentRow:
+      allOf:
+        - { $ref: "#/components/schemas/LibraryRef" }
+        - type: object
+          properties:
+            ID: { type: string }
+            CatalogID: { type: string }
+            Title: { type: string }
+            Artist: { type: string }
+            Album: { type: string }
+            PlayedAt: { type: integer, description: unix seconds }
+    LibraryGenre:
+      type: object
+      properties:
+        key: { type: string }
+        label: { type: string, description: The name as most songs are tagged }
+        tracks: { type: integer }
+        albums: { type: integer, description: Albums with at least one such song }
+        coverArtId: { type: string }
+      required: [key, label, tracks, albums, coverArtId]
+    LibraryDecade:
+      type: object
+      properties:
+        decade: { type: integer, description: "its first year, such as 1990" }
+        tracks: { type: integer }
+        albums: { type: integer }
+        coverArtId: { type: string }
+      required: [decade, tracks, albums, coverArtId]
+    LibraryMood:
+      type: object
+      properties:
+        key: { type: string, enum: [calm, easygoing, energetic] }
+        label: { type: string }
+        description: { type: string }
+        tracks: { type: integer }
+        coverArtId: { type: string }
+      required: [key, label, description, tracks, coverArtId]
     SearchResults:
       type: object
       properties:
         tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
-        albums:
-          type: array
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              name: { type: string }
-              artistId: { type: string }
-              artist: { type: string }
-              coverArtId: { type: string }
-              year: { type: integer }
-              songCount: { type: integer }
-              durationMs: { type: integer }
-        artists:
-          type: array
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              name: { type: string }
-              coverArtId: { type: string }
-              albumCount: { type: integer }
+        albums: { type: array, items: { $ref: "#/components/schemas/Album" } }
+        artists: { type: array, items: { $ref: "#/components/schemas/Artist" } }
       required: [tracks, albums, artists]
     DJTrack:
       type: object

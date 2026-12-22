@@ -7,7 +7,7 @@ import (
 
 // docVersion is the format of the folded text and derived keys in the index.
 // Raise it when fold changes: the next rebuild then rewrites every row.
-const docVersion = 1
+const docVersion = 2
 
 // Limits on one query, so a pasted page of text stays cheap.
 const (
@@ -106,4 +106,21 @@ func searchKey(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// SortKey is a name in the form lists are sorted by: folded words, without a
+// leading article. A name of symbols only sorts as it is written.
+func SortKey(s string) string {
+	words := foldText(s)
+	if len(words) > 1 && isArticle(words[0]) {
+		words = words[1:]
+	}
+	var parts []string
+	for _, w := range words {
+		parts = append(parts, w.parts...)
+	}
+	if len(parts) == 0 {
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+	return strings.Join(parts, " ")
 }

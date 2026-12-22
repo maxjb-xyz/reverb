@@ -26,13 +26,6 @@ vi.mock('../lib/statsApi', () => ({
 vi.mock('../lib/libraryApi', () => ({
   coverUrl: (id: string, size = 300) => (id ? `/api/v1/cover/${id}?size=${size}` : ''),
   trackCoverUrl: vi.fn(),
-  useAlbums: () => ({ data: [
-    { id: 'album-retrowave', name: 'Retrowave', artist: 'Synthwave Inc', coverArtId: 'cover-retrowave' },
-    { id: 'album-okc', name: 'OK Computer', artist: 'Radiohead', coverArtId: 'cover-okc' },
-  ] }),
-  useArtists: () => ({ data: [
-    { id: 'artist-radiohead', name: 'Radiohead', coverArtId: 'cover-radiohead' },
-  ] }),
 }))
 
 // ── react-router mocks ────────────────────────────────────────────────────────
@@ -59,7 +52,7 @@ const SUMMARY: SummaryStats = {
 }
 
 const TOP_TRACKS: TopRow[] = [
-  { CatalogID: 'cat-1', Title: 'Neon Night', Artist: 'Synthwave Inc', Album: 'Retrowave', Plays: 12, MsPlayed: 2_400_000 },
+  { CatalogID: 'cat-1', Title: 'Neon Night', Artist: 'Synthwave Inc', Album: 'Retrowave', Plays: 12, MsPlayed: 2_400_000, libraryAlbumId: 'album-retrowave', libraryCoverId: 'cover-retrowave' },
   { CatalogID: 'cat-2', Title: 'Digital Rain', Artist: 'Cyber Trio', Album: 'Matrix OST', Plays: 8, MsPlayed: 1_600_000 },
 ]
 
@@ -170,7 +163,7 @@ describe('Stats page', () => {
     })
   })
 
-  it('renders top track cover img using the matched library album', async () => {
+  it('renders top track cover img using the library cover the server found', async () => {
     renderStats()
     await waitFor(() => {
       const imgs = screen.getAllByRole('img')
@@ -185,10 +178,26 @@ describe('Stats page', () => {
       const sources = screen.getAllByRole('img').map((img) => img.getAttribute('src'))
     expect(sources).toContain('https://img/radiohead.jpg')
     expect(sources).toContain('https://img/okc.jpg')
-      // Matrix OST is intentionally absent from the browse mock: recent/top
+      // The server found no library cover for Matrix OST: recent/top
       // rows must still resolve the canonical catalog cover.
       expect(sources).toContain('/api/v1/cover/cat-2?size=48')
     })
+  })
+
+  it('links artists and albums to the library, or nowhere when they are not in it', async () => {
+    mockTopArtists.mockResolvedValue([{ CatalogID: 'c', Title: '', Artist: 'Joni Mitchell', Album: '', Plays: 1, MsPlayed: 1, libraryArtistId: 'ar/1' }])
+    mockTopAlbums.mockResolvedValue([
+      { CatalogID: 'c', Title: '', Artist: 'Joni Mitchell', Album: 'Blue', Plays: 1, MsPlayed: 1, libraryAlbumId: 'al1' },
+      { CatalogID: 'd', Title: '', Artist: 'Gone', Album: 'Lost Album', Plays: 1, MsPlayed: 1 },
+    ])
+    renderStats()
+    fireEvent.click(await screen.findByRole('button', { name: 'Joni Mitchell' }))
+    expect(mockNavigate).toHaveBeenLastCalledWith('/artist/library/ar%2F1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Blue' }))
+    expect(mockNavigate).toHaveBeenLastCalledWith('/album/library/al1')
+    mockNavigate.mockClear()
+    fireEvent.click(await screen.findByText('Lost Album'))
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 
   it('renders top track play count and time', async () => {

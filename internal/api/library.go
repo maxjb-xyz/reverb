@@ -192,6 +192,10 @@ func (s *Server) handleLibraryAlbum(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLibraryArtists(w http.ResponseWriter, r *http.Request) {
+	if wantsBrowse(r.URL.Query(), "offset") {
+		s.browseArtists(w, r)
+		return
+	}
 	lib, ready := s.libraryReady(w)
 	if !ready {
 		return
@@ -206,10 +210,19 @@ func (s *Server) handleLibraryArtists(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	w.Header().Set(headerTotal, strconv.Itoa(len(arts)))
 	writeJSON(w, http.StatusOK, arts)
 }
 
+// handleLibraryAlbums serves GET /api/v1/library/albums. With type (and size,
+// offset) it is the library server's own list, which includes orders only that
+// server knows, such as recently played. With any of sort, q, genre and so on
+// it pages the whole library.
 func (s *Server) handleLibraryAlbums(w http.ResponseWriter, r *http.Request) {
+	if wantsBrowse(r.URL.Query()) {
+		s.browseAlbums(w, r)
+		return
+	}
 	lib, ready := s.libraryReady(w)
 	if !ready {
 		return
@@ -221,7 +234,14 @@ func (s *Server) handleLibraryAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	listType := r.URL.Query().Get("type")
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	albs, err := br.GetAlbumsBrowse(r.Context(), listType, size)
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	var albs []core.Album
+	var err error
+	if pager, ok := lib.(library.AlbumPager); ok && offset > 0 {
+		albs, err = pager.GetAlbumsPage(r.Context(), library.AlbumPage{Order: listType, Limit: size, Offset: offset})
+	} else {
+		albs, err = br.GetAlbumsBrowse(r.Context(), listType, size)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

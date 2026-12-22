@@ -1,20 +1,22 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { UseQueryResult } from '@tanstack/react-query'
 import Library from './Library'
+import { fakeLibrary } from '../test/fakeLibrary'
+import { makeTrack } from '../test/factories'
+import { usePlayer } from '../lib/playerStore'
 import type { Album, Artist } from '../lib/types'
 
 // ------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------
 
-function wrap(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function wrap(ui: React.ReactNode, entry = '/library') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
   return (
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         {ui}
       </MemoryRouter>
     </QueryClientProvider>
@@ -22,7 +24,7 @@ function wrap(ui: React.ReactNode) {
 }
 
 function wrapWithRoutes(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
   return (
     <QueryClientProvider client={qc}>
       <MemoryRouter>
@@ -86,8 +88,6 @@ vi.mock('../lib/libraryApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/libraryApi')>()
   return {
     ...actual,
-    useAlbums: vi.fn(),
-    useArtists: vi.fn(),
     useLibraryStatus: vi.fn(),
     coverUrl: vi.fn((id: string) => `/api/v1/cover/${id}`),
   }
@@ -104,11 +104,13 @@ import type { SyncedPlaylist } from '../lib/types'
 // Suites
 // ------------------------------------------------------------------
 
+let lib: ReturnType<typeof fakeLibrary>
+afterEach(() => vi.unstubAllGlobals())
+
 describe('Library page', () => {
   beforeEach(async () => {
-    const { useAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
-    vi.mocked(useArtists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Artist[], Error>)
+    const { useLibraryStatus } = await import('../lib/libraryApi')
+    lib = fakeLibrary()
     vi.mocked(useLibraryStatus).mockReturnValue({ data: { mode: 'built-in', state: 'ready' }, isLoading: false, error: null } as unknown as ReturnType<typeof useLibraryStatus>)
     vi.mocked(useSyncedPlaylists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as ReturnType<typeof useSyncedPlaylists>)
   })
@@ -130,15 +132,10 @@ describe('Library page', () => {
   })
 
   it('defaults to Albums tab showing album cards', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: [makeAlbum({ id: 'al1', name: 'OK Computer', artist: 'Radiohead' })],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Album[], Error>)
+    lib.rows.albums = [makeAlbum({ id: 'al1', name: 'OK Computer', artist: 'Radiohead' })]
 
     render(wrap(<Library />))
-    expect(screen.getByRole('button', { name: /ok computer/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /ok computer/i })).toBeInTheDocument()
   })
 
   it('opens on Following when the address says so, and leaves it for another view', () => {
@@ -159,65 +156,73 @@ describe('Library page', () => {
     render(wrap(<Library />))
     const group = screen.getByRole('group', { name: 'Library filter' })
     expect(Array.from(group.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
-      'Playlists', 'Albums', 'Artists', 'Following',
+      'Playlists', 'Albums', 'Artists', 'Songs', 'Following',
     ])
   })
 
-  it('the filter box narrows albums by title or artist, and says so when nothing matches', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: [
-        makeAlbum({ id: 'a', name: 'OK Computer', artist: 'Radiohead' }),
-        makeAlbum({ id: 'b', name: 'Blue', artist: 'Joni Mitchell' }),
-      ],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Album[], Error>)
+  it('the filter box searches the whole library, and says so when nothing matches', async () => {
+    lib.rows.albums = [
+      makeAlbum({ id: 'a', name: 'OK Computer', artist: 'Radiohead' }),
+      makeAlbum({ id: 'b', name: 'Blue', artist: 'Joni Mitchell' }),
+    ]
     render(wrap(<Library />))
     const box = screen.getByRole('searchbox', { name: 'Filter albums' })
+    await screen.findByRole('button', { name: 'OK Computer' })
 
     fireEvent.change(box, { target: { value: 'joni' } })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'OK Computer' })).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Blue' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'OK Computer' })).not.toBeInTheDocument()
+    expect(lib.queries('albums').at(-1)).toContain('q=joni')
 
     fireEvent.change(box, { target: { value: 'zzz' } })
-    expect(screen.getByText('No matches')).toBeInTheDocument()
+    expect(await screen.findByText('No matches')).toBeInTheDocument()
     // Not the "empty library" message: the library has music, the filter hides it.
     expect(screen.queryByText('Nothing here yet')).not.toBeInTheDocument()
   })
 
-  it('albums can be sorted by title or artist; the default keeps newest first', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: [
-        makeAlbum({ id: 'a', name: 'Zebra', artist: 'Beta' }),
-        makeAlbum({ id: 'b', name: 'Apple', artist: 'Gamma' }),
-        makeAlbum({ id: 'c', name: 'Mango', artist: 'Alpha' }),
-      ],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Album[], Error>)
+  it('the server sorts albums; the default is newest first', async () => {
     render(wrap(<Library />))
-    const order = () =>
-      screen.getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((n) => ['Zebra', 'Apple', 'Mango'].includes(n ?? ''))
-    expect(order()).toEqual(['Zebra', 'Apple', 'Mango'])
-    fireEvent.change(screen.getByRole('combobox', { name: 'Sort albums' }), { target: { value: 'title' } })
-    expect(order()).toEqual(['Apple', 'Mango', 'Zebra'])
-    fireEvent.change(screen.getByRole('combobox', { name: 'Sort albums' }), { target: { value: 'artist' } })
-    expect(order()).toEqual(['Mango', 'Zebra', 'Apple'])
+    const select = screen.getByRole('combobox', { name: 'Sort albums' })
+    const asks = async (value: string, query: string) => {
+      fireEvent.change(select, { target: { value } })
+      await waitFor(() => expect(lib.queries('albums').at(-1)).toBe(query))
+    }
+    await waitFor(() => expect(lib.queries('albums')).toEqual(['sort=added&limit=60']))
+    await asks('title', 'sort=title&limit=60')
+    await asks('title-desc', 'sort=title&order=desc&limit=60')
+    await asks('artist', 'sort=artist&limit=60')
+    await asks('year-asc', 'sort=year&order=asc&limit=60')
+  })
+
+  it('keeps the view, order and words in the URL', async () => {
+    lib.rows.artists = [makeArtist({ name: 'Joni Mitchell' })]
+    render(wrap(<Library />, '/library?view=artists&sort=title-desc&q=joni'))
+    expect(await screen.findByRole('button', { name: 'Joni Mitchell' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Filter artists' })).toHaveValue('joni')
+    expect(screen.getByRole('combobox', { name: 'Sort artists' })).toHaveValue('title-desc')
+    expect(lib.queries('artists')).toEqual(['sort=title&order=desc&q=joni&limit=60'])
+  })
+
+  it('has a Songs view; playing one queues the songs around it', async () => {
+    const playTrackList = vi.fn()
+    usePlayer.setState({ playTrackList })
+    lib.rows.tracks = [makeTrack({ id: 'a', title: 'Alpha' }), makeTrack({ id: 'b', title: 'Beta' }), makeTrack({ id: 'c', title: 'Gamma' })]
+    render(wrap(<Library />))
+    fireEvent.click(screen.getByRole('button', { name: 'Songs' }))
+    await screen.findByText('Beta')
+    expect(screen.getByText('3 songs')).toBeInTheDocument()
+    fireEvent.doubleClick(screen.getByText('Beta'))
+    fireEvent.click(screen.getAllByRole('button', { name: /play/i }).find((b) => b.getAttribute('aria-label')?.includes('Beta'))!)
+    expect(playTrackList.mock.calls[0][0].map((t: { id: string }) => t.id)).toEqual(['a', 'b', 'c'])
+    expect(playTrackList.mock.calls[0][1]).toBe(1)
   })
 
   it('switches to Artists grid when Artists chip is clicked', async () => {
-    const { useArtists } = await import('../lib/libraryApi')
-    vi.mocked(useArtists).mockReturnValue({
-      data: [makeArtist({ id: 'ar1', name: 'Radiohead' })],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Artist[], Error>)
+    lib.rows.artists = [makeArtist({ id: 'ar1', name: 'Radiohead' })]
 
     render(wrap(<Library />))
     fireEvent.click(screen.getByRole('button', { name: /^artists$/i }))
-    expect(screen.getByRole('button', { name: /radiohead/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /radiohead/i })).toBeInTheDocument()
   })
 
   it('switches to Playlists grid when Playlists chip is clicked', async () => {
@@ -232,15 +237,15 @@ describe('Library page', () => {
     expect(screen.getByRole('button', { name: /my playlist/i })).toBeInTheDocument()
   })
 
-  it('shows EmptyState when album list is empty', () => {
+  it('shows EmptyState when album list is empty', async () => {
     render(wrap(<Library />))
-    expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/nothing here yet/i)).toBeInTheDocument()
   })
 
-  it('shows EmptyState when artists list is empty', () => {
+  it('shows EmptyState when artists list is empty', async () => {
     render(wrap(<Library />))
     fireEvent.click(screen.getByRole('button', { name: /^artists$/i }))
-    expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/nothing here yet/i)).toBeInTheDocument()
   })
 
   it('shows EmptyState when playlists list is empty', () => {
@@ -250,38 +255,25 @@ describe('Library page', () => {
   })
 
   it('shows a distinct error state (not the empty message) when albums fail to load', async () => {
-    const refetch = vi.fn()
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      error: new Error('boom'),
-      refetch,
-    } as unknown as UseQueryResult<Album[], Error>)
+    lib.other.albums = 500
 
     render(wrap(<Library />))
-    expect(screen.getByText(/couldn't load your library/i)).toBeInTheDocument()
+    expect(await screen.findByText(/couldn't load your library/i)).toBeInTheDocument()
     // Must NOT show the misleading "empty library" message during an outage
     expect(screen.queryByText(/nothing here yet/i)).not.toBeInTheDocument()
 
+    lib.rows.albums = [makeAlbum({ name: 'Back again' })]
+    delete lib.other.albums
     fireEvent.click(screen.getByRole('button', { name: /retry/i }))
-    expect(refetch).toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: 'Back again' })).toBeInTheDocument()
   })
 
   it('shows the error state when artists fail to load', async () => {
-    const { useArtists } = await import('../lib/libraryApi')
-    vi.mocked(useArtists).mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      error: new Error('boom'),
-      refetch: vi.fn(),
-    } as unknown as UseQueryResult<Artist[], Error>)
+    lib.other.artists = 500
 
     render(wrap(<Library />))
     fireEvent.click(screen.getByRole('button', { name: /^artists$/i }))
-    expect(screen.getByText(/couldn't load your library/i)).toBeInTheDocument()
+    expect(await screen.findByText(/couldn't load your library/i)).toBeInTheDocument()
     expect(screen.queryByText(/nothing here yet/i)).not.toBeInTheDocument()
   })
 
@@ -301,12 +293,7 @@ describe('Library page', () => {
   })
 
   it('shows skeleton grid while albums are loading', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      error: null,
-    } as unknown as UseQueryResult<Album[], Error>)
+    lib.fetch.mockReturnValue(new Promise(() => {}))
 
     render(wrap(<Library />))
     const skeletons = document.querySelectorAll('.rvb-shimmer')
@@ -314,12 +301,7 @@ describe('Library page', () => {
   })
 
   it('shows skeleton grid while artists are loading', async () => {
-    const { useArtists } = await import('../lib/libraryApi')
-    vi.mocked(useArtists).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-      error: null,
-    } as unknown as UseQueryResult<Artist[], Error>)
+    lib.fetch.mockReturnValue(new Promise(() => {}))
 
     render(wrap(<Library />))
     fireEvent.click(screen.getByRole('button', { name: /^artists$/i }))
@@ -343,32 +325,22 @@ describe('Library page', () => {
   })
 
   it('navigates to /album/library/:id when an album card is clicked', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
-      data: [makeAlbum({ id: 'al42', name: 'Kid A', artist: 'Radiohead' })],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Album[], Error>)
+    lib.rows.albums = [makeAlbum({ id: 'al42', name: 'Kid A', artist: 'Radiohead' })]
 
     render(wrapWithRoutes(<Library />))
 
-    const card = screen.getByRole('button', { name: /kid a/i })
+    const card = await screen.findByRole('button', { name: /kid a/i })
     expect(card).toBeInTheDocument()
     fireEvent.click(card)
     expect(screen.getByTestId('album-page')).toBeInTheDocument()
   })
 
   it('navigates to /artist/library/:id when an artist card is clicked', async () => {
-    const { useArtists } = await import('../lib/libraryApi')
-    vi.mocked(useArtists).mockReturnValue({
-      data: [makeArtist({ id: 'ar42', name: 'Radiohead' })],
-      isLoading: false,
-      error: null,
-    } as unknown as UseQueryResult<Artist[], Error>)
+    lib.rows.artists = [makeArtist({ id: 'ar42', name: 'Radiohead' })]
 
     render(wrapWithRoutes(<Library />))
     fireEvent.click(screen.getByRole('button', { name: /^artists$/i }))
-    fireEvent.click(screen.getByRole('button', { name: /radiohead/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /radiohead/i }))
     expect(screen.getByTestId('artist-page')).toBeInTheDocument()
   })
 
@@ -448,9 +420,8 @@ describe('Library page', () => {
 
 describe('Library starting indicator', () => {
   beforeEach(async () => {
-    const { useAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
-    vi.mocked(useArtists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Artist[], Error>)
+    const { useLibraryStatus } = await import('../lib/libraryApi')
+    lib = fakeLibrary()
     vi.mocked(useLibraryStatus).mockReturnValue({ data: { mode: 'built-in', state: 'ready' }, isLoading: false, error: null } as unknown as ReturnType<typeof useLibraryStatus>)
     vi.mocked(useSyncedPlaylists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as ReturnType<typeof useSyncedPlaylists>)
   })

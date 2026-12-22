@@ -14,6 +14,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/download"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/playback"
 	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/request"
@@ -26,6 +27,7 @@ var wsTopics = []string{
 	download.TopicComplete,
 	download.TopicFailed,
 	download.TopicLibraryUpdate,
+	libindex.TopicIndexed,
 	download.TopicQueueState,
 	download.TopicRemoved,
 	request.TopicCreated,

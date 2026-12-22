@@ -108,6 +108,12 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           useLibraryRevision.getState().bump()
           break
         }
+        case 'library.indexed': {
+          // The server's lists have caught up with the change: fetch those on
+          // screen again. The rest already followed library.updated.
+          void qc.invalidateQueries({ queryKey: ['library'] })
+          break
+        }
         case 'download.queue': {
           useDownloads.getState().setPaused((frame.payload as QueueStateEvent).paused)
           break

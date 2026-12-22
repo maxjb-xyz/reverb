@@ -229,7 +229,10 @@ func main() {
 	engineDeezer := deezer.New()
 	_ = engineDeezer.Init(nil)
 	engineLive := engineSources(reloader.servicesProvider(), engineDeezer, engineDeezerOn(st.Q().GetSetting))
-	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{Backend: reloader.libraryIdentity})
+	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{
+		Backend:  reloader.libraryIdentity,
+		OnChange: func() { bus.Publish(events.Event{Topic: libindex.TopicIndexed, Payload: struct{}{}}) },
+	})
 	// Followed artists: asks the enabled search sources about new releases once
 	// a day per artist. It never downloads anything.
 	followSvc := follow.New(st.DB(), follow.Live(reloader.servicesProvider()), bus, time.Now, follow.Options{})
