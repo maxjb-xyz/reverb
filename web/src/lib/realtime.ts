@@ -5,7 +5,7 @@ import type { RealtimeEvent } from './types'
 export interface WebSocketLike {
   onopen: (() => void) | null
   onmessage: ((ev: { data: string }) => void) | null
-  onclose: (() => void) | null
+  onclose: ((ev?: { code: number }) => void) | null
   onerror: (() => void) | null
   close(): void
   /** Present on real sockets; test stubs may leave it out. */
@@ -16,7 +16,12 @@ export interface RealtimeHandlers {
   onEvent(ev: RealtimeEvent): void
   onOpen?(): void
   onClose?(): void
+  /** The server closed the socket because this session no longer works. */
+  onSessionEnded?(): void
 }
+
+/** The close code the server uses when a session ends (policy violation). */
+const SESSION_ENDED = 1008
 
 const MAX_BACKOFF_MS = 15_000
 const BASE_BACKOFF_MS = 1_000
@@ -75,9 +80,10 @@ export class RealtimeConnection {
         // ignore malformed frame
       }
     }
-    s.onclose = () => {
+    s.onclose = (ev) => {
       this.open = false
       this.handlers.onClose?.()
+      if (ev?.code === SESSION_ENDED) this.handlers.onSessionEnded?.()
       if (!this.closedByUser) this.scheduleReconnect()
     }
     s.onerror = () => {

@@ -7,7 +7,7 @@ import { getDownloads, getQueueState } from './downloadApi'
 import { usePlayer } from './playerStore'
 import { getMyRequests, getAllRequests, useRequestStore, type RequestEventPayload } from './requestApi'
 import { getNotifications, useNotificationStore, type Notification } from './notificationApi'
-import { useAuthStore } from './authStore'
+import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import { usePendingPlay } from './pendingPlayStore'
 import { handlePlaybackFrame, setPlaybackTransport } from './playbackSession'
@@ -176,7 +176,18 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
       setPlaybackTransport(null)
     }
 
-    const conn = new RealtimeConnection({ onEvent, onOpen, onClose }, makeSocket)
+    // Signed out from elsewhere: a reset password, a disabled account, another
+    // device. Reloading lands on the login page. Ask first, because another tab
+    // may have signed in again since.
+    function onSessionEnded() {
+      void fetchMe()
+        .then((me) => {
+          if (me === null) window.location.reload()
+        })
+        .catch(() => {})
+    }
+
+    const conn = new RealtimeConnection({ onEvent, onOpen, onClose, onSessionEnded }, makeSocket)
     return () => {
       setPlaybackTransport(null)
       conn.close()

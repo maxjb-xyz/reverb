@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ApiError } from '../../lib/api'
 import { UsersSection } from './UsersSection'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -204,6 +205,27 @@ describe('UsersSection', () => {
       await waitFor(() => {
         expect(deleteUser).toHaveBeenCalledWith('u-2')
       })
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('says what is removed and what moves', () => {
+      render(wrap(<UsersSection />))
+      fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+      const dialog = screen.getByRole('dialog')
+      expect(dialog).toHaveTextContent(/removed: their requests, listening history/i)
+      expect(dialog).toHaveTextContent(/playlists move to the server owner/i)
+    })
+
+    it('keeps the modal open and says why when the delete fails', async () => {
+      vi.mocked(deleteUser).mockRejectedValue(
+        new ApiError('DELETE', '/users/u-2', 409, { error: 'would leave no administrator' }),
+      )
+      render(wrap(<UsersSection />))
+      fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+      const dialog = screen.getByRole('dialog')
+      fireEvent.click(dialog.querySelector('button[aria-label="Delete"]') as HTMLButtonElement)
+      expect(await screen.findByRole('alert')).toHaveTextContent('would leave no administrator')
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
     })
   })
 })

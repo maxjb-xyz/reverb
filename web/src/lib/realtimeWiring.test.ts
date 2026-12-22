@@ -7,7 +7,7 @@ import { useDownloads } from './downloadStore'
 import { useLibraryRevision } from './libraryRevisionStore'
 import { useRequestStore } from './requestApi'
 import { useNotificationStore } from './notificationApi'
-import { useAuthStore } from './authStore'
+import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import type { WebSocketLike } from './realtime'
 import type { Request } from './requestApi'
@@ -56,12 +56,17 @@ vi.mock('./notificationApi', async (importOriginal) => {
   }
 })
 
+vi.mock('./authStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./authStore')>()),
+  fetchMe: vi.fn(),
+}))
+
 // A controllable stub socket the test drives.
 const sockets: StubSocket[] = []
 class StubSocket implements WebSocketLike {
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev?: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
   closed = false
   url: string
@@ -460,5 +465,33 @@ describe('useRealtime', () => {
 
     expect(useNotificationStore.getState().byId['notif3']).toBeDefined()
     expect(useNotificationStore.getState().unread).toBe(0)
+  })
+
+  describe('when the server closes the socket', () => {
+    const original = window.location
+    const reload = vi.fn()
+    beforeEach(() => {
+      reload.mockReset()
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload } })
+      return () => Object.defineProperty(window, 'location', { configurable: true, value: original })
+    })
+
+    it('goes back to the login page when the session has ended', async () => {
+      vi.mocked(fetchMe).mockResolvedValue(null)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    })
+
+    it('stays when another tab has signed in again, and on ordinary drops', async () => {
+      vi.mocked(fetchMe).mockReset()
+      vi.mocked(fetchMe).mockResolvedValue({ id: 'u1' } as never)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1006 })
+      expect(fetchMe).not.toHaveBeenCalled()
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(fetchMe).toHaveBeenCalled())
+      expect(reload).not.toHaveBeenCalled()
+    })
   })
 })
