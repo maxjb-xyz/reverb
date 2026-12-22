@@ -32,6 +32,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/search"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 	"github.com/maxjb-xyz/reverb/internal/taste"
+	"github.com/maxjb-xyz/reverb/internal/transcode"
 )
 
 // Streamer is the subset of *search.Aggregator the SSE handler needs.
@@ -194,6 +195,9 @@ type Deps struct {
 	// accounts to Reverb accounts. Nil turns the endpoints off.
 	Discord      DiscordBot
 	DiscordLinks *discord.Links
+	// Transcode makes and caches lower-quality copies for /stream. Nil sends
+	// the original at every quality.
+	Transcode *transcode.Service
 }
 
 type Server struct {
@@ -207,6 +211,8 @@ type Server struct {
 	djSayLimiter *rateLimiter
 	// djLineLimiter throttles DJ line writing per user.
 	djLineLimiter *rateLimiter
+	// signer makes and checks signed media links.
+	signer *mediaSigner
 
 	// live holds the currently active services. Handlers read them through the
 	// getters under the RLock; reload swaps them under the write lock so adapter
@@ -231,6 +237,7 @@ func NewServer(deps Deps) *Server {
 	s.authLimiter = newRateLimiter(10, time.Minute, nil)
 	s.djSayLimiter = newRateLimiter(djSayPerMinute, time.Minute, nil)
 	s.djLineLimiter = newRateLimiter(djLinePerMinute, time.Minute, nil)
+	s.signer = &mediaSigner{store: deps.Adapters, now: time.Now}
 	s.live.library = deps.Library
 	s.live.search = deps.SearchAggregator
 	s.live.coverage = deps.Coverage
@@ -314,6 +321,15 @@ func (s *Server) routes() {
 			ar.Post("/auth/signup", s.handleSignup)
 		})
 
+		// media: a session or a signed link. Nothing else may accept a link.
+		r.Group(func(sr chi.Router) {
+			sr.Use(s.requireAuthOrSignature)
+			sr.Get("/stream/{id}", s.handleStream)
+			sr.Head("/stream/{id}", s.handleStream)
+			sr.Get("/cover/{id}", s.handleCover)
+			sr.Head("/cover/{id}", s.handleCover)
+		})
+
 		// protected
 		r.Group(func(pr chi.Router) {
 			pr.Use(s.requireAuth)
@@ -333,8 +349,7 @@ func (s *Server) routes() {
 			pr.Get("/library/track/{id}/peaks", s.handleTrackPeaks)
 			pr.Get("/library/track/{id}/lyrics", s.handleTrackLyrics)
 			pr.Get("/collection", s.handleCollection)
-			pr.Get("/stream/{id}", s.handleStream)
-			pr.Get("/cover/{id}", s.handleCover)
+			pr.Post("/media/sign", s.handleSignMedia)
 			pr.Get("/search/everywhere", s.handleEverywhere)
 			pr.Get("/artist/{source}/{id}", s.handleArtistDetail)
 			pr.Get("/artist/{source}/{id}/profile", s.handleArtistProfile)

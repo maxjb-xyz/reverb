@@ -38,6 +38,24 @@ type LibraryAdapter interface {
 	ScanStatus(ctx context.Context) (core.ScanStatus, error)
 }
 
+// SourceFile describes the stored audio file behind a track.
+type SourceFile struct {
+	Suffix  string // e.g. "flac"
+	BitRate int    // kbit/s; 0 when unknown
+	// Path is the file on this machine; empty when only the server can read it.
+	Path string
+	// Version changes when the file is replaced or edited, and differs between
+	// servers.
+	Version string
+}
+
+// SourceDescriber is an OPTIONAL capability: describe a track's stored file, so
+// Reverb can convert it and tell when a converted copy is out of date.
+// An unknown track is core.ErrLibraryItemNotFound.
+type SourceDescriber interface {
+	SourceFile(ctx context.Context, trackID string) (SourceFile, error)
+}
+
 // IndexedTrack is a library track plus the facets the recommendation engine
 // indexes: release year, genres and when it was added to the library.
 type IndexedTrack struct {

@@ -7,6 +7,7 @@ import { loadPlaybackPrefs } from '../../lib/playbackPrefs'
 beforeEach(() => {
   localStorage.clear()
   usePlayer.getState().setCrossfade(0)
+  usePlayer.getState().setStreamQuality('original')
 })
 
 describe('PlaybackSection', () => {
@@ -21,5 +22,14 @@ describe('PlaybackSection', () => {
     expect(usePlayer.getState().crossfadeMs).toBe(6000)
     expect(loadPlaybackPrefs().crossfadeMs).toBe(6000)
     expect(screen.getByRole('tab', { name: '6 s' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('sets the streaming quality and remembers it on this device', () => {
+    render(<PlaybackSection />)
+    expect(screen.getByRole('tab', { name: 'Original' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Normal' }))
+    expect(usePlayer.getState().streamQuality).toBe('normal')
+    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 0, streamQuality: 'normal' })
+    expect(screen.getByRole('tab', { name: 'Normal' })).toHaveAttribute('aria-selected', 'true')
   })
 })

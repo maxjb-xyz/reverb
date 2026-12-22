@@ -1,4 +1,5 @@
 import { MAX_CROSSFADE_MS } from './audioEngine'
+import type { StreamQuality } from './libraryApi'
 
 // Playback preferences that belong to this device rather than the account,
 // the way crossfade does on most players: a laptop and a phone can differ.
@@ -8,9 +9,13 @@ const KEY = 'reverb.playback.v1'
 export interface PlaybackPrefs {
   /** Crossfade length in ms; 0 = off. */
   crossfadeMs: number
+  /** Which quality to ask the server for. */
+  streamQuality: StreamQuality
 }
 
-const DEFAULTS: PlaybackPrefs = { crossfadeMs: 0 }
+const QUALITIES: StreamQuality[] = ['original', 'high', 'normal', 'low']
+
+const DEFAULTS: PlaybackPrefs = { crossfadeMs: 0, streamQuality: 'original' }
 
 function storage(): Storage | null {
   try {
@@ -26,7 +31,10 @@ export function loadPlaybackPrefs(): PlaybackPrefs {
   try {
     const v = JSON.parse(raw) as Partial<PlaybackPrefs>
     const ms = typeof v.crossfadeMs === 'number' && Number.isFinite(v.crossfadeMs) ? v.crossfadeMs : 0
-    return { crossfadeMs: Math.min(MAX_CROSSFADE_MS, Math.max(0, ms)) }
+    return {
+      crossfadeMs: Math.min(MAX_CROSSFADE_MS, Math.max(0, ms)),
+      streamQuality: QUALITIES.find((q) => q === v.streamQuality) ?? DEFAULTS.streamQuality,
+    }
   } catch {
     return { ...DEFAULTS }
   }

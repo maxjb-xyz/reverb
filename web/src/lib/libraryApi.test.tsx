@@ -6,6 +6,8 @@ import { coverUrl, streamUrl, trackCoverUrl, useLibrarySearch } from './libraryA
 describe('url builders', () => {
   it('builds stream and cover urls', () => {
     expect(streamUrl('t 1')).toBe('/api/v1/stream/t%201')
+    expect(streamUrl('t 1', 'original')).toBe('/api/v1/stream/t%201')
+    expect(streamUrl('t 1', 'low')).toBe('/api/v1/stream/t%201?quality=low')
     expect(coverUrl('al-1', 200)).toBe('/api/v1/cover/al-1?size=200')
     expect(coverUrl('')).toBe('')
   })

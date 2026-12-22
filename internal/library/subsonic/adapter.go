@@ -2,6 +2,7 @@ package subsonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,8 +18,9 @@ import (
 
 // compile-time assertions
 var (
-	_ library.LibraryAdapter = (*Adapter)(nil)
-	_ registry.Plugin        = (*Adapter)(nil)
+	_ library.LibraryAdapter  = (*Adapter)(nil)
+	_ library.SourceDescriber = (*Adapter)(nil)
+	_ registry.Plugin         = (*Adapter)(nil)
 )
 
 // Adapter is the Subsonic/Navidrome LibraryAdapter. Configure it via Init.
@@ -440,7 +442,16 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 	if err := a.client.GetJSON(context.Background(), "getSong", params, &resp); err != nil {
 		return "", false
 	}
-	if resp.Song == nil || resp.Song.Path == "" {
+	if resp.Song == nil {
+		return "", false
+	}
+	return a.localPath(resp.Song.Path)
+}
+
+// localPath turns a path reported by the server into one on this machine, if
+// the file is there and inside the music dir.
+func (a *Adapter) localPath(songPath string) (string, bool) {
+	if a.localMusicDir == "" || songPath == "" {
 		return "", false
 	}
 	dir := filepath.Clean(a.localMusicDir)
@@ -448,7 +459,6 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 	// absolute form: strip the dir prefix so the join below cannot double it
 	// (/music + /music/x.mp3 → /music/x.mp3, not /music/music/x.mp3). The
 	// containment check still rejects anything outside the music dir.
-	songPath := resp.Song.Path
 	if filepath.IsAbs(songPath) {
 		songPath = strings.TrimPrefix(songPath, dir)
 	}
@@ -461,4 +471,34 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 		return "", false
 	}
 	return joined, true
+}
+
+// SourceFile implements library.SourceDescriber. A local file is versioned by
+// its size and modification time. For a remote one the server's size, added
+// time, length and bitrate have to do: Subsonic has no modification time.
+func (a *Adapter) SourceFile(ctx context.Context, trackID string) (library.SourceFile, error) {
+	params := url.Values{}
+	params.Set("id", trackID)
+	var resp subsonicResponse
+	if err := a.client.GetJSON(ctx, "getSong", params, &resp); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.code == codeNotFound {
+			return library.SourceFile{}, fmt.Errorf("%w: %w", err, core.ErrLibraryItemNotFound)
+		}
+		return library.SourceFile{}, err
+	}
+	song := resp.Song
+	if song == nil {
+		return library.SourceFile{}, fmt.Errorf("subsonic getSong %q: empty response: %w", trackID, core.ErrLibraryItemNotFound)
+	}
+	out := library.SourceFile{Suffix: song.Suffix, BitRate: song.BitRate}
+	if path, ok := a.localPath(song.Path); ok {
+		if fi, err := os.Stat(path); err == nil {
+			out.Path = path
+			out.Version = fmt.Sprintf("file\n%s\n%d\n%d", path, fi.Size(), fi.ModTime().UnixNano())
+			return out, nil
+		}
+	}
+	out.Version = fmt.Sprintf("remote\n%s\n%s\n%s\n%d\n%s\n%d\n%d", a.baseURL, trackID, song.Suffix, song.Size, song.Created, song.Duration, song.BitRate)
+	return out, nil
 }

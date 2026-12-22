@@ -19,8 +19,11 @@ export function useLibraryStatus() {
   })
 }
 
-export function streamUrl(id: string): string {
-  return `/api/v1/stream/${encodeURIComponent(id)}`
+export type StreamQuality = 'original' | 'high' | 'normal' | 'low'
+
+export function streamUrl(id: string, quality: StreamQuality = 'original'): string {
+  const url = `/api/v1/stream/${encodeURIComponent(id)}`
+  return quality === 'original' ? url : `${url}?quality=${quality}`
 }
 
 // Task 9 Part A — DEFERRED to SP3:

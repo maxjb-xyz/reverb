@@ -135,6 +135,7 @@ type childDTO struct {
 	Artists            []artistRefDTO `json:"artists"`
 	AlbumArtists       []artistRefDTO `json:"albumArtists"`
 	DisplayAlbumArtist string         `json:"displayAlbumArtist"`
+	Size               int64          `json:"size"` // bytes
 }
 
 type albumDTO struct {
