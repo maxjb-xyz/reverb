@@ -320,7 +320,8 @@ describe('DownloadAction', () => {
 
     render(<DownloadAction result={makeResult()} onPlay={onPlay} />)
 
-    expect(screen.getByText(/no downloader/i)).toBeInTheDocument()
+    // On a phone only the icon shows, so the song title keeps its room.
+    expect(screen.getByText(/no downloader/i)).toHaveClass('sr-only', 'sm:not-sr-only')
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument()
   })
 

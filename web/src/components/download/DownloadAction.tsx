@@ -141,7 +141,8 @@ export function DownloadAction({ result, onPlay }: Props) {
       >
         <Badge kind="in-library">
           <Icon name="check" className="text-xs" />
-          In Library
+          {/* The words would squeeze the song title out on a phone. */}
+          <span className="sr-only sm:not-sr-only">In Library</span>
         </Badge>
       </button>
     )
@@ -371,7 +372,7 @@ export function DownloadAction({ result, onPlay }: Props) {
     return (
       <Badge kind="disabled">
         <Icon name="dl" className="text-xs" />
-        No downloader
+        <span className="sr-only sm:not-sr-only">No downloader</span>
       </Badge>
     )
   }

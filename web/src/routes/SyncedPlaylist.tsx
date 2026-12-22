@@ -700,7 +700,7 @@ export default function SyncedPlaylist() {
                         )}
                         <Badge kind="in-library">
                           <Icon name="check" className="text-xs" />
-                          In Library
+                          <span className="sr-only sm:not-sr-only">In Library</span>
                         </Badge>
                       </div>
                     }
