@@ -12,7 +12,8 @@ export function Toaster() {
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className="fixed bottom-6 right-6 z-50 flex flex-col gap-2 pointer-events-none"
+      // Above the player, so a message never covers its controls.
+      className="fixed bottom-40 right-4 z-50 flex max-w-[min(28rem,calc(100vw-2rem))] flex-col items-end gap-2 pointer-events-none md:bottom-28 md:right-6"
     >
       {toasts.map((toast) => (
         <div
