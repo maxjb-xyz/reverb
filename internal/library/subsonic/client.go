@@ -108,7 +108,7 @@ func (c *Client) GetJSON(ctx context.Context, endpoint string, params url.Values
 	}
 	if env.Response.Status != "ok" {
 		if env.Response.Error != nil {
-			return fmt.Errorf("subsonic %s: error %d: %s", endpoint, env.Response.Error.Code, env.Response.Error.Message)
+			return &apiError{endpoint: endpoint, code: env.Response.Error.Code, message: env.Response.Error.Message}
 		}
 		return fmt.Errorf("subsonic %s: status %q", endpoint, env.Response.Status)
 	}
@@ -116,6 +116,20 @@ func (c *Client) GetJSON(ctx context.Context, endpoint string, params url.Values
 		*out = env.Response
 	}
 	return nil
+}
+
+// codeNotFound is the Subsonic error code for an unknown id.
+const codeNotFound = 70
+
+// apiError is a "failed" reply from the server.
+type apiError struct {
+	endpoint string
+	code     int
+	message  string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("subsonic %s: error %d: %s", e.endpoint, e.code, e.message)
 }
 
 func (c *Client) Ping(ctx context.Context) error {

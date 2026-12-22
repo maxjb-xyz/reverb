@@ -378,6 +378,14 @@ export class AudioEngine {
   }
 
   /**
+   * The source for a track has changed (another streaming quality). The current
+   * song plays on; the next one is fetched again from its new source.
+   */
+  refreshPreload() {
+    if (this.index >= 0 && !this.pendingRestore) this.preloadNext()
+  }
+
+  /**
    * Start the active element. A browser that blocks autoplay (no tap on this
    * page yet, e.g. playback moved here from another device) rejects play();
    * then the player shows paused instead of pretending to play.

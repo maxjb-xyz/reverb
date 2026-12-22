@@ -622,3 +622,39 @@ describe('AudioEngine voice-over', () => {
     expect(plain.audios[0].volume).toBeCloseTo(0.8)
   })
 })
+
+// The server makes a lower-quality copy on the first request, so asking for
+// the next song early is what has it ready in time.
+describe('AudioEngine source changes', () => {
+  it('fetches the next song again from its new source and leaves the current one playing', () => {
+    const audios: FakeAudio[] = []
+    let quality = 'original'
+    const engine = new AudioEngine(
+      () => {
+        const a = new FakeAudio()
+        audios.push(a)
+        return a
+      },
+      (t) => `mock://${t.id}?${quality}`,
+      () => null,
+    )
+    engine.playTrackList(list, 0)
+    quality = 'low'
+    const load = vi.spyOn(audios[1], 'load')
+    engine.refreshPreload()
+    expect(audios[0].src).toBe('mock://1?original')
+    expect(audios[1].src).toBe('mock://2?low')
+    expect(load).toHaveBeenCalledOnce()
+    engine.next()
+    expect(audios[0].src).toBe('mock://2?low')
+    expect(audios[1].src).toBe('mock://3?low')
+  })
+
+  it('does nothing before anything is loaded', () => {
+    const { engine, audios } = newEngine()
+    engine.refreshPreload()
+    engine.restore({ queue: list, index: 0, positionMs: 0, volume: 1, shuffle: false, repeat: 'off' })
+    engine.refreshPreload()
+    expect(audios.map((a) => a.src)).toEqual(['', ''])
+  })
+})

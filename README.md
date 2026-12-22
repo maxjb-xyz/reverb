@@ -130,6 +130,8 @@ Reverb is configured by flags, environment variables, and the in-app Settings UI
 | `REVERB_VOICE_THREADS` | CPU threads the built-in DJ voice may use (default half the cores, at most 4) |
 | `REVERB_LIBRARY_PASSWORD` | Subsonic/Navidrome library adapter password (overrides stored config) |
 | `REVERB_SPOTDL_PATH` | Path to the spotDL binary. Defaults to the bundled one; rarely needed |
+| `REVERB_TRANSCODE_CACHE_MB` | Disk space for the smaller copies made for the High, Normal and Low streaming qualities, in megabytes; defaults to `2048` (about 400 songs at Normal). The least recently played go first. They live in `transcodes/` beside the database and are safe to delete. `0` turns them off, so every quality streams the original file |
+| `REVERB_FFMPEG_PATH` | Path to ffmpeg, used for those copies and the Discord bot. Defaults to the bundled one; rarely needed |
 | `REVERB_NAVIDROME_BIN` | Path to the Navidrome binary for bundled library mode. Defaults to the bundled one; rarely needed |
 | `REVERB_NAVIDROME_LISTEN_ADDRESS` | Address for bundled Navidrome. Defaults to `127.0.0.1` inside the container; set to `0.0.0.0` only when deliberately sharing it through a private Docker network or localhost-only port mapping. |
 
