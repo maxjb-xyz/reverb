@@ -22,6 +22,7 @@ import {
   Skeleton,
 } from '../components/ui'
 import type { SourceStatus } from '../lib/everywhereStore'
+import { externalLikeRef } from '../lib/likesApi'
 import type { DownloadJob, ExternalResult, EnvelopeStatus, Track } from '../lib/types'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useDebouncedValue } from '../lib/useDebouncedValue'
@@ -354,6 +355,7 @@ export default function Search() {
                   <TrackRow
                     key={`${r.source}:${r.externalId}`}
                     track={displayTrack}
+                    likeRef={syntheticTrack ? undefined : externalLikeRef(r)}
                     coverSrc={r.coverUrl || undefined}
                     rightWidth="8.5rem"
                     active={!!matchedId && currentTrackId === matchedId}

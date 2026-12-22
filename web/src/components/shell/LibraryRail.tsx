@@ -6,6 +6,7 @@ import { coverUrl, createPlaylist } from '../../lib/libraryApi'
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
 import { usePlayer } from '../../lib/playerStore'
 import { PagedList } from '../library/PagedList'
+import { LikedSongsEntry } from '../LikedSongsEntry'
 import { ImportPlaylistDialog } from '../ImportPlaylistDialog'
 import { isSharedWithMe, sharedBy } from '../../lib/playlistSharing'
 import type { SyncedPlaylist } from '../../lib/types'
@@ -81,6 +82,11 @@ export function LibraryRail() {
         <Chip selected={filter === 'artists'} onClick={() => setFilter('artists')}>
           Artists
         </Chip>
+      </div>
+
+      {/* Pinned above every list */}
+      <div className="px-2">
+        <LikedSongsEntry />
       </div>
 
       {/* List */}

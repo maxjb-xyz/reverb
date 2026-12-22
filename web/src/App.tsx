@@ -44,6 +44,7 @@ const Requests = lazy(() => import('./routes/Requests'))
 const SyncedPlaylist = lazy(() => import('./routes/SyncedPlaylist'))
 const Mix = lazy(() => import('./routes/Mix'))
 const Browse = lazy(() => import('./routes/Browse'))
+const LikedSongs = lazy(() => import('./routes/LikedSongs'))
 const Discover = lazy(() => import('./routes/Discover'))
 const Account = lazy(() => import('./routes/Account'))
 const Stats = lazy(() => import('./routes/Stats'))
@@ -149,6 +150,7 @@ function Routed() {
         <Route path="/playlist/:id" element={<SyncedPlaylist />} />
         <Route path="/mix/:id" element={<Mix />} />
         <Route path="/browse/:kind/:key" element={<Browse />} />
+        <Route path="/liked" element={<LikedSongs />} />
         <Route path="/discover" element={<Discover />} />
         <Route path="/playlist/:source/:id" element={<ExternalPlaylist />} />
         <Route path="/synced-playlist/:id" element={<RedirectToPlaylist />} />

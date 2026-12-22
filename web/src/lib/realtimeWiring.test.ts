@@ -9,6 +9,7 @@ import { useRequestStore } from './requestApi'
 import { useNotificationStore } from './notificationApi'
 import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
+import { useLikes } from './likesStore'
 import type { WebSocketLike } from './realtime'
 import type { Request } from './requestApi'
 import type { Notification } from './notificationApi'
@@ -534,5 +535,17 @@ describe('useRealtime', () => {
       await vi.waitFor(() => expect(fetchMe).toHaveBeenCalled())
       expect(reload).not.toHaveBeenCalled()
     })
+  })
+
+  it('follows likes from other devices and refreshes the lists', async () => {
+    const { unmount } = renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+    act(() => {
+      sockets[0].onmessage?.(frame('likes.changed', { resync: false, changes: [{ kind: 'track', key: 'trk_a', liked: true, libraryId: 'a' }] }))
+    })
+    expect(useLikes.getState().liked['track:library:a']).toBe('trk_a')
+    await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['likes'] }))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['taste'] })
+    unmount() // signed out
+    expect(useLikes.getState().liked).toEqual({})
   })
 })

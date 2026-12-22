@@ -93,6 +93,8 @@ type Service struct {
 
 	kick chan struct{}
 
+	onIndexed func()
+
 	mu      sync.Mutex
 	running bool
 	lastAt  int64
@@ -144,6 +146,9 @@ func (s *Service) Kick() {
 	default:
 	}
 }
+
+// OnIndexed calls fn after every successful rebuild. Set it before Start.
+func (s *Service) OnIndexed(fn func()) { s.onIndexed = fn }
 
 // MarkStale records that the library just changed, so the index is behind
 // until the next complete rebuild. Search uses it to stay current.
@@ -197,6 +202,9 @@ func (s *Service) Run(ctx context.Context) error {
 
 	err := s.rebuild(ctx)
 	if err == nil {
+		if s.onIndexed != nil {
+			s.onIndexed()
+		}
 		var n int
 		n, err = s.refreshSimilar(ctx)
 		if n > 0 {

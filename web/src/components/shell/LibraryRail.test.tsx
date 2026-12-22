@@ -49,6 +49,7 @@ function renderRail(initialPath = '/') {
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="*" element={<LibraryRail />} />
+          <Route path="/liked" element={<div data-testid="liked-page" />} />
           <Route path="/library" element={<div data-testid="library-page" />} />
           <Route path="/album/:source/:id" element={<div data-testid="album-page" />} />
           <Route path="/artist/:source/:id" element={<div data-testid="artist-page" />} />
@@ -88,6 +89,13 @@ describe('LibraryRail', () => {
   it('renders the Your Library heading', () => {
     renderRail()
     expect(screen.getByText('Your Library')).toBeInTheDocument()
+  })
+
+  it('pins Liked Songs above every list', () => {
+    renderRail()
+    fireEvent.click(screen.getByRole('button', { name: 'Albums' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Liked Songs' }))
+    expect(screen.getByTestId('liked-page')).toBeInTheDocument()
   })
 
   it('shows Playlists chip selected by default and renders managed playlist names', () => {

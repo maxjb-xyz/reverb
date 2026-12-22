@@ -8,6 +8,7 @@ describe('playContext', () => {
     expect(contextFromPath('/playlist/pl%201')).toEqual({ kind: 'playlist', id: 'pl 1' })
     expect(contextFromPath('/browse/genre/hip%20hop')).toEqual({ kind: 'browse', id: 'hip hop' })
     expect(contextFromPath('/mix/m1')).toEqual({ kind: 'mix', id: 'm1' })
+    expect(contextFromPath('/liked')).toEqual({ kind: 'liked' })
     expect(contextFromPath('/discover')).toEqual({ kind: 'discover' })
     expect(contextFromPath('/search')).toEqual({ kind: 'search' })
     expect(contextFromPath('/settings/profile')).toEqual({ kind: 'other' })

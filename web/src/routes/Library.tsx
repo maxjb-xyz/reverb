@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLibraryStatus } from '../lib/libraryApi'
 import { useSyncedPlaylists } from '../lib/syncedPlaylistApi'
 import { Chip, MediaCard, Skeleton, EmptyState, Button, Select, Icon } from '../components/ui'
+import { LikedSongsEntry } from '../components/LikedSongsEntry'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
 import { AlbumGrid } from '../components/library/AlbumGrid'
 import { PagedList } from '../components/library/PagedList'
@@ -177,6 +178,8 @@ export default function Library() {
           </>
         }
       />
+
+      <LikedSongsEntry className="bg-raised hover:bg-raised-hover sm:max-w-sm" />
 
       {/* View chips, then find-in-view and sort */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">

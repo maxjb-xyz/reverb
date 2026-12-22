@@ -35,6 +35,13 @@ const (
 	TargetArtist = "artist"
 )
 
+// Like kinds.
+const (
+	LikeTrack  = "track"
+	LikeAlbum  = "album"
+	LikeArtist = "artist"
+)
+
 // EarlySkipMs is where a skip stops being "not this one" and becomes "heard
 // enough of it": the same 30 s line the Last.fm scrobble rules use.
 const EarlySkipMs = 30_000
@@ -60,7 +67,11 @@ type Weights struct {
 	PlaylistAdd     float64
 	Download        float64
 	Request         float64
-	HalfLife        time.Duration
+	// Likes don't decay: they hold until the user takes them back.
+	LikeTrack  float64
+	LikeAlbum  float64
+	LikeArtist float64
+	HalfLife   time.Duration
 }
 
 // DefaultWeights is the shipped tuning.
@@ -76,6 +87,9 @@ var DefaultWeights = Weights{
 	PlaylistAdd:     3.0,
 	Download:        2.0,
 	Request:         2.0,
+	LikeTrack:       5.0,
+	LikeAlbum:       4.0,
+	LikeArtist:      8.0,
 	HalfLife:        180 * 24 * time.Hour,
 }
 
@@ -113,6 +127,16 @@ type Signal struct {
 	CreatedAt int64
 }
 
+// Like is a track, album or artist the user likes. CatalogID is set for tracks.
+// Artist is the album's artist for an album and the artist itself for an artist.
+type Like struct {
+	Kind           string
+	CatalogID      string
+	LibraryTrackID string
+	Title          string
+	Artist         string
+}
+
 // Feedback is a stored thumbs-down.
 type Feedback struct {
 	TargetKind string `json:"targetKind"`
@@ -128,6 +152,7 @@ type Inputs struct {
 	Listens  []Listen
 	Plays    []Play
 	Signals  []Signal
+	Likes    []Like
 	Feedback []Feedback
 }
 
@@ -360,6 +385,18 @@ func BuildWith(userID string, at time.Time, in Inputs, w Weights) *Profile {
 			t = track(s.CatalogID, s.Title, s.Artist, "")
 		}
 		add(t, a, v)
+	}
+
+	for _, l := range in.Likes {
+		a := artist(ArtistKey(l.Artist), matching.PrimaryArtist(l.Artist))
+		switch l.Kind {
+		case LikeTrack:
+			add(track(l.CatalogID, l.Title, l.Artist, l.LibraryTrackID), a, w.LikeTrack)
+		case LikeAlbum:
+			add(nil, a, w.LikeAlbum)
+		case LikeArtist:
+			add(nil, a, w.LikeArtist)
+		}
 	}
 
 	for _, f := range in.Feedback {

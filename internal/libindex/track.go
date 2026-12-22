@@ -18,6 +18,9 @@ func Track(t db.LibraryTrack) core.Track {
 	}
 }
 
+// TitleKey is the folded title tracks are indexed under (search_key).
+func TitleKey(title string) string { return searchKey(title) }
+
 func rowGain(t db.LibraryTrack) *core.ReplayGain {
 	if !t.TrackGain.Valid && !t.TrackPeak.Valid && !t.AlbumGain.Valid && !t.AlbumPeak.Valid {
 		return nil

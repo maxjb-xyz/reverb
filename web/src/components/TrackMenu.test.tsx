@@ -88,7 +88,8 @@ describe('track menu', () => {
     openRow({ variant: 'album', queueable: false })
     expect(screen.queryByRole('menuitem', { name: 'Go to album' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'Play next' })).toBeNull()
-    expect(item('Add to playlist')).toHaveFocus()
+    expect(item('Add to playlist')).toBeInTheDocument()
+    expect(item('Add to Liked Songs')).toHaveFocus()
   })
 
   it('is not there for a track without an id', () => {

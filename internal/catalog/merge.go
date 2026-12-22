@@ -80,7 +80,29 @@ func (s *Service) repointCanonicalRefs(ctx context.Context, winner, loser string
 		return err
 	}
 
-	return nil
+	// 6. Repoint likes.
+	return s.repointLikes(ctx, winner, loser)
+}
+
+// repointLikes moves likes of the loser to the winner. A user who liked both
+// keeps the winner's row.
+func (s *Service) repointLikes(ctx context.Context, winner, loser string) error {
+	if err := s.q.BumpLikeSeqForTrack(ctx, loser); err != nil {
+		return err
+	}
+	if err := s.q.TombstoneTrackLikes(ctx, db.TombstoneTrackLikesParams{Now: s.now().Unix(), Loser: loser}); err != nil {
+		return err
+	}
+	if err := s.q.RepointTrackLikes(ctx, db.RepointTrackLikesParams{Winner: winner, Loser: loser}); err != nil {
+		return err
+	}
+	if err := s.q.DeleteTrackLikesFor(ctx, loser); err != nil {
+		return err
+	}
+	if err := s.q.DeleteTrackTombstonesOfLiked(ctx, winner); err != nil {
+		return err
+	}
+	return s.q.DeleteFeedbackOfLiked(ctx, winner)
 }
 
 // merge consolidates the loser entity into the winner in one logical operation:

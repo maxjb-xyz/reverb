@@ -10,6 +10,8 @@ import { postBatchRequest } from '../lib/requestApi'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 import { Cover, Skeleton, EmptyState, MediaCard, ConfirmDialog } from '../components/ui'
+import { LikeButton } from '../components/LikeButton'
+import { pageLikeRef } from '../lib/likesApi'
 import { RadioButton } from '../components/radio/RadioButton'
 import { FansAlsoLike } from '../components/radio/FansAlsoLike'
 import { FollowButton } from '../components/follow/FollowButton'
@@ -316,6 +318,10 @@ export default function Artist() {
                 (spec §10). */}
             {detail.name ? (
               <div className="mt-4 flex flex-wrap items-center gap-3">
+                <LikeButton
+                  size="md"
+                  item={pageLikeRef('artist', { source: detail.source, id: detail.id, libraryId: detail.libraryArtistId, name: detail.name, coverUrl: detail.coverUrl })}
+                />
                 <FollowButton source={source} id={id} name={detail.name} />
                 {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" />}
                 {canAutoApprove && detail.resolved && allMissingTracks.length > 0 && (

@@ -8,7 +8,7 @@
  *   Right  — lyrics / queue / device / volume / mini / full icon buttons
  *
  * Wiring: usePlayer (playerStore) + useUI (uiStore). Keyboard shortcuts preserved
- * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}).
+ * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}), plus L to like the song.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -26,6 +26,9 @@ import { SleepTimerButton } from '../SleepTimerButton'
 import { Icon } from '../ui/Icon'
 import { Waveform } from '../ui/Waveform'
 import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { LikeButton } from '../LikeButton'
+import { trackLikeRef } from '../../lib/likesApi'
+import { toggleLike } from '../../lib/likesStore'
 import { NotForMeMenu } from '../NotForMeMenu'
 import { RadioButton } from '../radio/RadioButton'
 import { ProgressRing } from '../ui/ProgressRing'
@@ -180,6 +183,8 @@ export function PlayerBar() {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
         seekMs(Math.max(0, currentTimeMs - 5000))
+      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+        void toggleLike(trackLikeRef(current))
       }
     }
     window.addEventListener('keydown', onKey)
@@ -237,6 +242,7 @@ export function PlayerBar() {
 
         {!current && pending && (pending.failed ? <IconButton name="x" label="Dismiss" size="sm" onClick={() => clearPending(pending.jobId)} /> : <ProgressRing size={20} value={pending.progress} indeterminate={pending.progress < 0} />)}
 
+        {current && <LikeButton item={trackLikeRef(current)} />}
         {current && (
           <div className="relative flex-none">
             <IconButton
