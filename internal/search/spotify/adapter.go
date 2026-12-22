@@ -278,6 +278,7 @@ func (a *Adapter) GetArtistDiscography(ctx context.Context, externalID string) (
 				Artist:      artistName(it.Artists),
 				CoverURL:    firstImage(it.Images),
 				Year:        yearFromReleaseDate(it.ReleaseDate),
+				ReleaseDate: core.CleanReleaseDate(it.ReleaseDate),
 				Kind:        kind,
 				TotalTracks: it.TotalTracks,
 				Tracks:      []core.ExternalResult{},
@@ -339,13 +340,14 @@ func (a *Adapter) GetAlbum(ctx context.Context, externalID string) (core.Externa
 		return core.ExternalAlbum{}, err
 	}
 	al := core.ExternalAlbum{
-		Source:     "spotify",
-		ExternalID: full.ID,
-		Name:       full.Name,
-		Artist:     artistName(full.Artists),
-		CoverURL:   firstImage(full.Images),
-		Year:       yearFromReleaseDate(full.ReleaseDate),
-		Tracks:     []core.ExternalResult{},
+		Source:      "spotify",
+		ExternalID:  full.ID,
+		Name:        full.Name,
+		Artist:      artistName(full.Artists),
+		CoverURL:    firstImage(full.Images),
+		Year:        yearFromReleaseDate(full.ReleaseDate),
+		ReleaseDate: core.CleanReleaseDate(full.ReleaseDate),
+		Tracks:      []core.ExternalResult{},
 	}
 	for _, tr := range full.Tracks.Items {
 		mt := a.mapTrack(tr)

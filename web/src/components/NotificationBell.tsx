@@ -1,8 +1,8 @@
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
-import { useNotificationStore, postMarkRead } from '../lib/notificationApi'
-import { IconButton } from './ui'
+import { useNotificationStore, notificationPath, postMarkRead, type Notification } from '../lib/notificationApi'
+import { Cover, IconButton } from './ui'
 
 /**
  * NotificationBell — bell icon in the TopBar with unread-count badge and a
@@ -61,11 +61,12 @@ export function NotificationBell() {
     return () => document.removeEventListener('keydown', handleKey)
   }, [open])
 
-  async function handleNotificationClick(id: string) {
+  async function handleNotificationClick(n: Notification) {
     close()
-    useNotificationStore.getState().markRead([id])
-    void postMarkRead([id])
-    navigate('/requests')
+    useNotificationStore.getState().markRead([n.id])
+    void postMarkRead([n.id])
+    const to = notificationPath(n)
+    if (to) navigate(to)
   }
 
   async function handleMarkAllRead() {
@@ -145,7 +146,7 @@ export function NotificationBell() {
                       <button
                         type="button"
                         aria-label={n.title}
-                        onClick={() => void handleNotificationClick(n.id)}
+                        onClick={() => void handleNotificationClick(n)}
                         className={[
                           'w-full text-left flex items-start gap-3 px-4 py-3',
                           'hover:bg-raised-hover transition-colors',
@@ -160,6 +161,10 @@ export function NotificationBell() {
                           ].join(' ')}
                           aria-hidden="true"
                         />
+
+                        {n.data?.releases?.[0]?.coverUrl && (
+                          <Cover src={n.data.releases[0].coverUrl} alt="" size={40} rounded="md" className="flex-none" />
+                        )}
 
                         <span className="min-w-0 flex-1">
                           <span

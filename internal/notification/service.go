@@ -4,6 +4,7 @@ package notification
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,6 +41,14 @@ func (s *Service) Create(ctx context.Context, n core.Notification) (core.Notific
 	if n.CreatedAt == 0 {
 		n.CreatedAt = s.now().Unix()
 	}
+	data := ""
+	if n.Data != nil {
+		b, err := json.Marshal(n.Data)
+		if err != nil {
+			return core.Notification{}, err
+		}
+		data = string(b)
+	}
 	var readInt int64
 	if n.Read {
 		readInt = 1
@@ -53,6 +62,7 @@ func (s *Service) Create(ctx context.Context, n core.Notification) (core.Notific
 		RequestID: nullStr(n.RequestID),
 		Read:      readInt,
 		CreatedAt: n.CreatedAt,
+		DataJson:  data,
 	}
 	if err := s.q.CreateNotification(ctx, params); err != nil {
 		return core.Notification{}, err
@@ -104,7 +114,15 @@ func (s *Service) ResolvePendingForRequest(ctx context.Context, requestID string
 // --- helpers ---
 
 func fromRow(r db.Notification) core.Notification {
+	var data *core.NotificationData
+	if r.DataJson != "" {
+		var d core.NotificationData
+		if json.Unmarshal([]byte(r.DataJson), &d) == nil {
+			data = &d
+		}
+	}
 	return core.Notification{
+		Data:      data,
 		ID:        r.ID,
 		UserID:    r.UserID,
 		Type:      r.Type,

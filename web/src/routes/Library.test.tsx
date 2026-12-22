@@ -141,11 +141,25 @@ describe('Library page', () => {
     expect(screen.getByRole('button', { name: /ok computer/i })).toBeInTheDocument()
   })
 
+  it('opens on Following when the address says so, and leaves it for another view', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/library?view=following']}><Library /></MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTestId('following-skeleton')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Artists' }))
+    expect(screen.queryByTestId('following-skeleton')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Following' }))
+    expect(screen.getByTestId('following-skeleton')).toBeInTheDocument()
+  })
+
   it('lists the views in the same order as the library rail', () => {
     render(wrap(<Library />))
     const group = screen.getByRole('group', { name: 'Library filter' })
     expect(Array.from(group.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
-      'Playlists', 'Albums', 'Artists',
+      'Playlists', 'Albums', 'Artists', 'Following',
     ])
   })
 

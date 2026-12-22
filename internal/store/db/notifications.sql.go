@@ -24,8 +24,8 @@ func (q *Queries) CountUnreadForUser(ctx context.Context, userID string) (int64,
 }
 
 const createNotification = `-- name: CreateNotification :exec
-INSERT INTO notifications (id, user_id, type, title, body, request_id, read, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO notifications (id, user_id, type, title, body, request_id, read, created_at, data_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateNotificationParams struct {
@@ -37,6 +37,7 @@ type CreateNotificationParams struct {
 	RequestID sql.NullString `json:"request_id"`
 	Read      int64          `json:"read"`
 	CreatedAt int64          `json:"created_at"`
+	DataJson  string         `json:"data_json"`
 }
 
 func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotificationParams) error {
@@ -49,12 +50,13 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.RequestID,
 		arg.Read,
 		arg.CreatedAt,
+		arg.DataJson,
 	)
 	return err
 }
 
 const listNotificationsForUser = `-- name: ListNotificationsForUser :many
-SELECT id, user_id, type, title, body, request_id, read, created_at FROM notifications
+SELECT id, user_id, type, title, body, request_id, read, created_at, data_json FROM notifications
 WHERE user_id = ?
 ORDER BY created_at DESC
 LIMIT ?
@@ -83,6 +85,7 @@ func (q *Queries) ListNotificationsForUser(ctx context.Context, arg ListNotifica
 			&i.RequestID,
 			&i.Read,
 			&i.CreatedAt,
+			&i.DataJson,
 		); err != nil {
 			return nil, err
 		}

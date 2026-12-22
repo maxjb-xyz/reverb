@@ -19,6 +19,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/dj"
 	"github.com/maxjb-xyz/reverb/internal/engine"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/follow"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
@@ -187,6 +188,10 @@ type Deps struct {
 	// Discover serves Discover Weekly. Nil in tests/legacy wiring — its
 	// endpoints answer 503.
 	Discover *discover.Service
+
+	// Follow serves followed artists and their new releases. Nil in tests and
+	// legacy wiring: its routes answer 503.
+	Follow *follow.Service
 	// Playback holds each account's listening session and its devices (the
 	// Spotify Connect-style device picker). Nil turns the WebSocket's
 	// playback frames off.
@@ -421,6 +426,13 @@ func (s *Server) routes() {
 			pr.Post("/discover/regenerate", s.handleRegenerateDiscover)
 			pr.Get("/discover/prefs", s.handleGetDiscoverPrefs)
 			pr.Put("/discover/prefs", s.handlePutDiscoverPrefs)
+			pr.Get("/following", s.handleListFollowing)
+			pr.Post("/following", s.handleFollow)
+			pr.Delete("/following/{id}", s.handleUnfollow)
+			pr.Get("/following/status", s.handleFollowStatus)
+			pr.Get("/following/releases", s.handleFollowReleases)
+			pr.Get("/following/prefs", s.handleGetFollowPrefs)
+			pr.Put("/following/prefs", s.handlePutFollowPrefs)
 
 			// manage library & integrations: adapter CRUD + server settings.
 			pr.Group(func(mr chi.Router) {

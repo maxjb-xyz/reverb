@@ -219,24 +219,51 @@ func (a *Adapter) ArtistTopTracks(ctx context.Context, externalID string, limit 
 	return out, nil
 }
 
-// GetArtistDiscography returns the albums Deezer exposes for an artist. Deezer
-// paginates this endpoint with index/limit; cap it to keep artist pages bounded.
+// maxDiscographyPages caps an artist's releases at 300 (6 pages of 50), to keep
+// artist pages bounded. Deezer doesn't promise newest first, so a shorter list
+// could miss new releases.
+const maxDiscographyPages = 6
+
+// kindOf maps Deezer's record type to "album" or "single" (EPs count as
+// singles, as on Spotify). Empty when Deezer doesn't say.
+func kindOf(recordType string) string {
+	switch recordType {
+	case "":
+		return ""
+	case "single", "ep":
+		return "single"
+	default:
+		return "album"
+	}
+}
+
+// GetArtistDiscography returns the albums, singles and EPs Deezer lists for an
+// artist, without their tracks.
 func (a *Adapter) GetArtistDiscography(ctx context.Context, externalID string) ([]core.ExternalAlbum, error) {
+	albums := []core.ExternalAlbum{}
 	params := url.Values{}
 	params.Set("limit", "50")
-	params.Set("index", "0")
-	var response artistAlbumsResponse
-	if err := a.client.get(ctx, "/artist/"+url.PathEscape(externalID)+"/albums", params, &response); err != nil {
-		return nil, err
-	}
-	albums := make([]core.ExternalAlbum, 0, len(response.Data))
-	for _, album := range response.Data {
-		albums = append(albums, core.ExternalAlbum{
-			Source: "deezer", ExternalID: id64(album.ID), Name: album.Title,
-			Artist: album.Artist.Name, CoverURL: album.CoverMedium,
-			Year:   yearFromReleaseDate(album.ReleaseDate),
-			Tracks: []core.ExternalResult{},
-		})
+	index := 0
+	for page := 0; page < maxDiscographyPages; page++ {
+		params.Set("index", strconv.Itoa(index))
+		var response artistAlbumsResponse
+		if err := a.client.get(ctx, "/artist/"+url.PathEscape(externalID)+"/albums", params, &response); err != nil {
+			return nil, err
+		}
+		for _, album := range response.Data {
+			albums = append(albums, core.ExternalAlbum{
+				Source: "deezer", ExternalID: id64(album.ID), Name: album.Title,
+				Artist: album.Artist.Name, CoverURL: album.CoverMedium,
+				Year:        yearFromReleaseDate(album.ReleaseDate),
+				ReleaseDate: core.CleanReleaseDate(album.ReleaseDate),
+				Kind:        kindOf(album.RecordType),
+				Tracks:      []core.ExternalResult{},
+			})
+		}
+		if response.Next == "" || len(response.Data) == 0 {
+			break
+		}
+		index += len(response.Data)
 	}
 	return albums, nil
 }
@@ -247,13 +274,16 @@ func (a *Adapter) GetAlbum(ctx context.Context, externalID string) (core.Externa
 		return core.ExternalAlbum{}, err
 	}
 	al := core.ExternalAlbum{
-		Source:     "deezer",
-		ExternalID: id64(full.ID),
-		Name:       full.Title,
-		Artist:     full.Artist.Name,
-		CoverURL:   full.CoverBig,
-		Year:       yearFromReleaseDate(full.ReleaseDate),
-		Tracks:     []core.ExternalResult{},
+		Source:      "deezer",
+		ExternalID:  id64(full.ID),
+		Name:        full.Title,
+		Artist:      full.Artist.Name,
+		CoverURL:    full.CoverBig,
+		Year:        yearFromReleaseDate(full.ReleaseDate),
+		ReleaseDate: core.CleanReleaseDate(full.ReleaseDate),
+		Kind:        kindOf(full.RecordType),
+		TotalTracks: full.NbTracks,
+		Tracks:      []core.ExternalResult{},
 	}
 	for _, tr := range full.Tracks.Data {
 		mt := mapTrack(tr)

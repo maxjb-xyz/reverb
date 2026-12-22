@@ -1,19 +1,21 @@
 import { useMemo, useState } from 'react'
 import { PageHeader } from '../components/ui/PageHeader'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAlbums, useArtists, useLibraryStatus } from '../lib/libraryApi'
 import { useSyncedPlaylists } from '../lib/syncedPlaylistApi'
 import { Chip, MediaCard, Skeleton, EmptyState, Button, Select, Icon } from '../components/ui'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
+import { FollowingView } from '../components/follow/FollowingView'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 
-type Filter = 'albums' | 'artists' | 'playlists'
+type Filter = 'albums' | 'artists' | 'playlists' | 'following'
 
 // Same order as the library rail, so the two never disagree.
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'playlists', label: 'Playlists' },
   { key: 'albums', label: 'Albums' },
   { key: 'artists', label: 'Artists' },
+  { key: 'following', label: 'Following' },
 ]
 
 type AlbumSort = 'newest' | 'title' | 'artist'
@@ -70,7 +72,14 @@ function LibraryError({ onRetry }: { onRetry: () => void }) {
 
 export default function Library() {
   useDocumentTitle('Library')
-  const [filter, setFilter] = useState<Filter>('albums')
+  // Following is in the address, so a notification can link to it.
+  const [params, setParams] = useSearchParams()
+  const [chosen, setChosen] = useState<Filter>('albums')
+  const filter = params.get('view') === 'following' ? 'following' : chosen
+  function setFilter(f: Filter) {
+    if (f !== 'following') setChosen(f)
+    setParams(f === 'following' ? { view: f } : {}, { replace: true })
+  }
   const [importOpen, setImportOpen] = useState(false)
   const navigate = useNavigate()
 
@@ -234,6 +243,8 @@ export default function Library() {
           )}
         </>
       )}
+
+      {filter === 'following' && <FollowingView query={query} />}
 
       {/* Playlists grid — all managed playlists */}
       {filter === 'playlists' && (

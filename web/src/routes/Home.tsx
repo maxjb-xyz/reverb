@@ -20,6 +20,7 @@ import type { Album, DownloadJob, Track } from '../lib/types'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { StationsRow } from '../components/radio/StationsRow'
 import { MixesRow } from '../components/mixes/MixesRow'
+import { NewReleasesRow } from '../components/follow/NewReleasesRow'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
 import { rgbToCss } from '../lib/palette'
 
@@ -442,6 +443,9 @@ export default function Home() {
           </Carousel>
         </div>
       ) : null}
+
+      {/* "New releases from artists you follow" — hidden when there are none */}
+      {!isLoading && <NewReleasesRow />}
 
       {/* "Your mixes" — daily mixes from the user's taste, then their own */}
       {!isLoading && <MixesRow />}

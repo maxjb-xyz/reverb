@@ -12,6 +12,7 @@ import { useToastStore } from '../lib/toastStore'
 import { Cover, Skeleton, EmptyState, MediaCard, ConfirmDialog } from '../components/ui'
 import { RadioButton } from '../components/radio/RadioButton'
 import { FansAlsoLike } from '../components/radio/FansAlsoLike'
+import { FollowButton } from '../components/follow/FollowButton'
 import { Chip } from '../components/ui/Chip'
 import { Button } from '../components/ui/Button'
 import type { AlbumCoverage, DiscographyAlbum } from '../lib/types'
@@ -307,16 +308,15 @@ export default function Artist() {
               </p>
             )}
 
-            {/* Acquisition action row — ONE capability-gated, mutually-exclusive
+            {/* Follow and radio, then the acquisition action — ONE capability-gated, mutually-exclusive
                 button. auto_approve → "Download all missing" (direct); else request
                 → "Request all" (pending); else neither. A user with both caps sees
                 only Download (the auto_approve branch wins). The download path is
                 guarded by a confirm so a stray click can't enqueue a large batch
                 (spec §10). */}
-            {hasLibraryAlbums ||
-            (canAutoApprove && detail.resolved && allMissingTracks.length > 0) ||
-            (!canAutoApprove && canRequest && notOwnedRequestItems.length > 0) ? (
+            {detail.name ? (
               <div className="mt-4 flex flex-wrap items-center gap-3">
+                <FollowButton source={source} id={id} name={detail.name} />
                 {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" />}
                 {canAutoApprove && detail.resolved && allMissingTracks.length > 0 && (
                   <Button

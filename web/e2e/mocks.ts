@@ -270,6 +270,21 @@ export async function installApiMocks(
     }),
   )
 
+  // Followed artists: Home asks for their new releases, the Artist page whether
+  // the artist is followed, Library for the list. Nobody is followed by default.
+  await page.route('**/api/v1/following**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ artists: [], total: 0 }) }),
+  )
+  await page.route('**/api/v1/following/status**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ following: false }) }),
+  )
+  await page.route('**/api/v1/following/releases**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ releases: [] }) }),
+  )
+  await page.route('**/api/v1/following/prefs', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ notify: true }) }),
+  )
+
   // Default Last.fm scrobbling endpoints (SP3-3b). The now-playing tracker POSTs
   // /scrobble/nowplaying on track change (AppShell, every page), and the Account
   // Integrations section fetches /scrobble/links. Default to "not configured" so no
