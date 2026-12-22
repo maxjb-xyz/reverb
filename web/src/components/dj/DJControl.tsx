@@ -55,8 +55,9 @@ export function DJControl({ look = 'bar' }: { look?: 'bar' | 'mini' }) {
           active ? 'bg-accent text-on-accent hover:brightness-110' : 'text-text-secondary hover:text-text-primary hover:bg-white/[.06]',
         ].join(' ')}
       >
-        <Icon name="mic" className="w-3.5 h-3.5" />
-        <span className={mini ? undefined : 'hidden xl:inline'}>DJ</span>
+        {/* On small windows the word alone: the lyrics button has the same icon. */}
+        <Icon name="mic" className={mini ? 'w-3.5 h-3.5' : 'hidden w-3.5 h-3.5 xl:block'} />
+        DJ
       </button>
 
       {/* What the DJ just said, while the controls are closed */}
