@@ -303,3 +303,73 @@ func TestPlayerShuffleVisitsEveryTrackOnce(t *testing.T) {
 		t.Fatalf("shuffle visited %v", seen)
 	}
 }
+
+// playOrder lists the current track and everything after it, as played.
+func playOrder(p *Player) string {
+	cur, _ := p.Current()
+	out := cur.ID
+	for _, t := range p.Upcoming(100) {
+		out += t.ID
+	}
+	return out
+}
+
+func TestPlayerQueueNext(t *testing.T) {
+	p := NewPlayer(&fakeOpener{frames: 1000}, nil, nil)
+	// Nothing queued: the first one is ready to play, but nothing starts.
+	p.Apply(&playback.Command{Action: "enqueueNext", Tracks: []playback.Track{ptrack("a"), ptrack("b")}})
+	if st := p.State(); st.Playing || st.Index != 0 || playOrder(p) != "ab" {
+		t.Fatalf("empty queue: %+v", st)
+	}
+	p.Play()
+	x := ptrack("x")
+	p.Apply(&playback.Command{Action: "enqueueNext", Track: &x})
+	p.QueueNext([]playback.Track{ptrack("y"), ptrack("z")})
+	p.Apply(&playback.Command{Action: "enqueue", Tracks: []playback.Track{ptrack("c"), ptrack("d")}})
+	// The latest "play next" really is next; the current track plays on.
+	if got := playOrder(p); got != "ayzxbcd" || !p.State().Playing {
+		t.Fatalf("order = %s", got)
+	}
+}
+
+func TestPlayerQueueNextWhileShuffling(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		p := NewPlayer(&fakeOpener{frames: 1000}, nil, nil)
+		p.PlayTracks([]playback.Track{ptrack("a"), ptrack("b"), ptrack("c"), ptrack("d")}, 1)
+		p.ToggleShuffle()
+		p.Next()
+		p.QueueNext([]playback.Track{ptrack("x")})
+		p.QueueNext([]playback.Track{ptrack("y")})
+		p.Enqueue(ptrack("e")) // e.g. added by someone else: never ahead of x and y
+		cur, _ := p.Current()
+		if got := playOrder(p); len(got) != 6 || got[:3] != cur.ID+"yx" {
+			t.Fatalf("order = %s", got)
+		}
+		// Queue edits shuffle the rest again but keep them next.
+		p.MoveItem(0, 5)
+		p.RemoveAt(func() int {
+			for i, t := range p.State().Queue {
+				if t.ID == "e" {
+					return i
+				}
+			}
+			return -1
+		}())
+		if got := playOrder(p); got[:3] != cur.ID+"yx" {
+			t.Fatalf("order after edits = %s", got)
+		}
+	}
+}
+
+func TestPlayerQueueStopsAtTheSessionLimit(t *testing.T) {
+	p := NewPlayer(&fakeOpener{frames: 1000}, nil, nil)
+	many := make([]playback.Track, playback.MaxQueue-1)
+	for i := range many {
+		many[i] = ptrack("a")
+	}
+	p.EnqueueAll(many)
+	p.QueueNext([]playback.Track{ptrack("x"), ptrack("y")})
+	if st := p.State(); len(st.Queue) != playback.MaxQueue || st.Queue[1].ID != "x" {
+		t.Fatalf("queue = %d", len(st.Queue))
+	}
+}
