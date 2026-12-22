@@ -704,3 +704,88 @@ func TestNowPlaying_SwallowsErrors(t *testing.T) {
 	// Must not panic or return — NowPlaying has no return value.
 	svc.NowPlaying(ctx, "u1", Track{Title: "T", Artist: "A"})
 }
+
+// ----------------------------------------------------------------------------
+// Plays Last.fm would not accept, and rows that cannot be sent yet
+// ----------------------------------------------------------------------------
+
+func TestEnqueue_SkipsPlaysLastfmWouldNotAccept(t *testing.T) {
+	q := openTestDB(t)
+	now := time.Unix(1_800_000_000, 0)
+	svc := newTestService(t, q, &fakeScrobbler{}, func() time.Time { return now })
+	ctx := context.Background()
+	insertLink(t, q, "u1", "lastfm", "sk", "alice", "active")
+
+	const day = 86400
+	for _, p := range []ScrobblePlay{
+		{Track: Track{Title: "Old", Artist: "A"}, PlayedAt: now.Unix() - 15*day},
+		{Track: Track{Title: "Future", Artist: "A"}, PlayedAt: now.Unix() + 2*day},
+		{Track: Track{Title: "No artist", Artist: " "}, PlayedAt: now.Unix()},
+		{Track: Track{Title: "", Artist: "A"}, PlayedAt: now.Unix()},
+		{Track: Track{Title: "Offline", Artist: "A"}, PlayedAt: now.Unix() - 13*day},
+		{Track: Track{Title: "Fast clock", Artist: "A"}, PlayedAt: now.Unix() + 60},
+	} {
+		if err := svc.Enqueue(ctx, "u1", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := q.SelectDueScrobbles(ctx, db.SelectDueScrobblesParams{NextAttemptAt: now.Unix(), Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, r := range rows {
+		got[r.Title] = r.PlayedAt
+	}
+	if len(got) != 2 || got["Offline"] != now.Unix()-13*day || got["Fast clock"] != now.Unix() {
+		t.Fatalf("queued = %v", got)
+	}
+}
+
+func TestDrainOnce_DropsRowsThatBecameTooOld(t *testing.T) {
+	q := openTestDB(t)
+	sc := &fakeScrobbler{}
+	now := time.Unix(999_000, 0).Add(maxAge + time.Minute) // the rows' played_at is 999_000
+	svc := newTestService(t, q, sc, func() time.Time { return now })
+	insertLink(t, q, "u1", "lastfm", "sk", "alice", "active")
+	insertQueueRow(t, q, "expired", "u1", now.Unix()-1, 0)
+
+	if err := svc.drainOnce(context.Background(), 50); err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.scrobbleCalls) != 0 {
+		t.Fatalf("sent an expired play: %+v", sc.scrobbleCalls)
+	}
+	rows, _ := q.SelectDueScrobbles(context.Background(), db.SelectDueScrobblesParams{NextAttemptAt: 999_999_999, Limit: 10})
+	if len(rows) != 0 {
+		t.Fatalf("expired row still pending: %+v", rows)
+	}
+}
+
+// Rows of a user without a working link must not hold up everyone else.
+func TestDrainOnce_UnlinkedRowsDoNotBlockTheQueue(t *testing.T) {
+	q := openTestDB(t)
+	sc := &fakeScrobbler{}
+	now := fixedNow()
+	svc := newTestService(t, q, sc, func() time.Time { return now })
+	ctx := context.Background()
+	insertLink(t, q, "broken", "lastfm", "sk", "bob", "broken")
+	insertLink(t, q, "u1", "lastfm", "sk-u1", "alice", "active")
+	insertQueueRow(t, q, "gone-1", "gone", now.Unix()-10, 2)
+	insertQueueRow(t, q, "broken-1", "broken", now.Unix()-9, 0)
+	insertQueueRow(t, q, "ok-1", "u1", now.Unix()-1, 0)
+
+	for range 2 { // two rows a tick: the first tick is taken up by the stuck ones
+		if err := svc.drainOnce(ctx, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sc.scrobbleCalls) != 1 || sc.scrobbleCalls[0].Creds.SessionKey != "sk-u1" {
+		t.Fatalf("calls = %+v", sc.scrobbleCalls)
+	}
+	// Still queued for when they link again, and not counted as an attempt.
+	if r := queueRow(t, q, "gone-1"); r.Attempts != 2 || r.NextAttemptAt != now.Add(unlinkedDelay).Unix() {
+		t.Fatalf("gone-1 = %+v", r)
+	}
+	queueRow(t, q, "broken-1")
+}

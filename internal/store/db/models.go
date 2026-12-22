@@ -94,6 +94,14 @@ type CatalogEntity struct {
 	CreatedAt  int64  `json:"created_at"`
 }
 
+type ClientReceipt struct {
+	UserID    string `json:"user_id"`
+	Kind      string `json:"kind"`
+	ClientID  string `json:"client_id"`
+	RefID     string `json:"ref_id"`
+	CreatedAt int64  `json:"created_at"`
+}
+
 type DiscographyCache struct {
 	Source           string `json:"source"`
 	ExternalArtistID string `json:"external_artist_id"`
