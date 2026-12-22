@@ -71,6 +71,7 @@ type Querier interface {
 	CountUsers(ctx context.Context) (int64, error)
 	CreateUser(ctx context.Context, arg db.CreateUserParams) error
 	GetUserByID(ctx context.Context, id string) (db.User, error)
+	SessionLive(ctx context.Context, arg db.SessionLiveParams) (bool, error)
 	GetUserByUsername(ctx context.Context, username string) (db.User, error)
 	ListUsers(ctx context.Context) ([]db.User, error)
 	UpdateUserRole(ctx context.Context, arg db.UpdateUserRoleParams) error

@@ -183,6 +183,26 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) erro
 	return err
 }
 
+const sessionLive = `-- name: SessionLive :one
+SELECT EXISTS (
+  SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+  WHERE s.id = ? AND s.expires_at >= ? AND u.disabled = 0
+)
+`
+
+type SessionLiveParams struct {
+	ID        string `json:"id"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+// Whether a session is still signed in and its account is enabled.
+func (q *Queries) SessionLive(ctx context.Context, arg SessionLiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sessionLive, arg.ID, arg.ExpiresAt)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const touchSession = `-- name: TouchSession :exec
 UPDATE sessions SET last_seen = ? WHERE id = ?
 `

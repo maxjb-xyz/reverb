@@ -247,6 +247,12 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID string) erro
 	return nil
 }
 
+// SessionLive reports whether a session is still signed in and its account
+// enabled. It doesn't count as use.
+func (s *Service) SessionLive(ctx context.Context, sessionID string) (bool, error) {
+	return s.q.SessionLive(ctx, db.SessionLiveParams{ID: sessionID, ExpiresAt: s.now().Unix()})
+}
+
 // AccessChanged returns a channel that closes the next time a session may have
 // ended or a user's capabilities may have changed. It says nothing about whose:
 // call Check to find out. Take the channel before checking, so that a change in

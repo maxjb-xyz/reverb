@@ -96,15 +96,15 @@ func mediaMAC(secret []byte, path string, q url.Values) []byte {
 }
 
 // sign returns a link relative to the server's origin.
-func (m *mediaSigner) sign(secret []byte, kind, id string, params url.Values, userID string, expires time.Time) string {
-	params.Set("u", userID)
+func (m *mediaSigner) sign(secret []byte, kind, id string, params url.Values, sessionID string, expires time.Time) string {
+	params.Set("s", sessionID)
 	params.Set("exp", strconv.FormatInt(expires.Unix(), 10))
 	base := "/api/v1/" + kind + "/"
 	params.Set("sig", base64.RawURLEncoding.EncodeToString(mediaMAC(secret, base+id, params)))
 	return base + url.PathEscape(id) + "?" + params.Encode()
 }
 
-// verify checks the link in r and returns the user it was made for.
+// verify checks the link in r and returns the session it was made in.
 func (m *mediaSigner) verify(r *http.Request) (string, error) {
 	q := r.URL.Query()
 	got, err := base64.RawURLEncoding.DecodeString(q.Get("sig"))
@@ -122,7 +122,7 @@ func (m *mediaSigner) verify(r *http.Request) (string, error) {
 	if err != nil || m.now().Unix() >= exp {
 		return "", errors.New("link expired")
 	}
-	return q.Get("u"), nil
+	return q.Get("s"), nil
 }
 
 type signedCtxKey struct{}
@@ -139,12 +139,14 @@ func (s *Server) requireAuthOrSignature(next http.Handler) http.Handler {
 			withSession.ServeHTTP(w, r)
 			return
 		}
-		userID, err := s.signer.verify(r)
+		sessionID, err := s.signer.verify(r)
+		live := false
 		if err == nil {
-			// Looked up every time, so a link dies with the account.
-			_, err = s.deps.Auth.UserByID(r.Context(), userID)
+			// Looked up every time, so a link dies when its session does:
+			// signed out, password reset, account disabled or deleted.
+			live, err = s.deps.Auth.SessionLive(r.Context(), sessionID)
 		}
-		if err != nil {
+		if err != nil || !live {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "link is invalid or has expired"})
 			return
 		}
@@ -201,7 +203,7 @@ func (s *Server) handleSignMedia(w http.ResponseWriter, r *http.Request) {
 	expires := s.signer.now().Add(mediaLinkTTL)
 	out := make([]signedItem, len(body.Items))
 	for i, it := range body.Items {
-		out[i] = signedItem{signItem: it, URL: s.signer.sign(secret, it.Kind, it.ID, params[i], cu.ID, expires)}
+		out[i] = signedItem{signItem: it, URL: s.signer.sign(secret, it.Kind, it.ID, params[i], cu.SessionID, expires)}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{

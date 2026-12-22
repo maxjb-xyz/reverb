@@ -559,7 +559,8 @@ paths:
         For players that can't send a cookie or header (AVPlayer, AirPlay,
         background downloads). A link works for that one stream or cover, for
         GET and HEAD, and for nothing else. It lasts 6 hours, and stops at once
-        if the account is disabled or deleted. Changing any part of it breaks
+        when the session that asked for it ends: signed out, password reset, or
+        account disabled or deleted. Changing any part of it breaks
         it. Links are relative to the server's origin. Treat them as secrets
         and keep them out of logs. Ids are not checked for existence.
       requestBody:
