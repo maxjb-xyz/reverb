@@ -177,7 +177,8 @@ Reverb is a **modular monolith**: a single Go binary organized around clean
 binary at build time (`-tags prod`). State and events flow through an in-process
 EventBus that backs both the WebSocket and the download manager. The full design
 rationale follows those explicit adapter boundaries and the package-level tests.
-The HTTP API is documented in OpenAPI, served live at `/api/v1/openapi.yaml`.
+The HTTP API is documented in OpenAPI, served live at `/api/v1/openapi.yaml`. To
+build an app on it, start with [docs/api-clients.md](docs/api-clients.md).
 
 ## Development & contributing
 

@@ -169,7 +169,7 @@ func (s *Server) handleDJSay(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDJClip(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Voice == nil {
-		http.NotFound(w, r)
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "clip not found"})
 		return
 	}
 	path, ctype, ok := s.deps.Voice.Open(chi.URLParam(r, "id"))
