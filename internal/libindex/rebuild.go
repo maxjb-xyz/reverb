@@ -20,6 +20,10 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
+// errPartial says the library was still being scanned for the first time. What
+// it had so far is in, but the index isn't complete.
+var errPartial = errors.New("libindex: the library is still being scanned")
+
 // errLibraryChanged stops a walk whose library was swapped out under it.
 var errLibraryChanged = errors.New("libindex: the library backend changed during the walk")
 
@@ -61,6 +65,8 @@ type build struct {
 	written int
 	// changed: what browsing shows is different from before this rebuild.
 	changed bool
+	// partial: the library was still being scanned for the first time.
+	partial bool
 
 	seen    map[string]struct{}
 	albums  map[string]*albumDraft
@@ -108,11 +114,13 @@ func (s *Service) rebuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	scanning := b.state.Complete == 0 && scanRunning(ctx, lib)
 	if err := walker.WalkTracks(ctx, func(batch []library.IndexedTrack) error {
 		return b.batch(ctx, batch)
 	}); err != nil {
 		return fmt.Errorf("libindex: walk library: %w", err)
 	}
+	b.partial = b.state.Complete == 0 && (scanning || scanRunning(ctx, lib) || len(b.seen) == 0 && neverScanned(ctx, lib))
 	if len(b.seen) == 0 && !b.wipe {
 		// An empty walk from a library that had tracks is far more likely a
 		// transient server problem than everything being deleted. Keep the index.
@@ -128,6 +136,10 @@ func (s *Service) rebuild(ctx context.Context) error {
 	if err := b.finish(ctx, missing); err != nil {
 		return err
 	}
+	if b.partial {
+		log.Printf("libindex: the library is still being scanned; %d tracks so far", len(b.seen))
+		return errPartial
+	}
 	s.mu.Lock()
 	s.lastAt = s.now().Unix()
 	s.staleHave = max(s.staleHave, want)
@@ -137,6 +149,20 @@ func (s *Service) rebuild(ctx context.Context) error {
 	}
 	log.Printf("libindex: indexed %d library tracks (%d written, %d removed)", len(b.seen), b.written, len(missing))
 	return nil
+}
+
+// scanRunning reports whether the library is being scanned right now. A library
+// that doesn't say is taken as done.
+func scanRunning(ctx context.Context, lib library.LibraryAdapter) bool {
+	st, err := lib.ScanStatus(ctx)
+	return err == nil && st.Scanning
+}
+
+// neverScanned reports whether the library has nothing because no scan has
+// finished yet.
+func neverScanned(ctx context.Context, lib library.LibraryAdapter) bool {
+	st, err := lib.ScanStatus(ctx)
+	return err == nil && st.Count == 0 && (st.LastScan == "" || strings.HasPrefix(st.LastScan, "0001-"))
 }
 
 func (s *Service) newBuild(ctx context.Context, lib library.LibraryAdapter, backend string) (*build, error) {
@@ -577,7 +603,9 @@ func (b *build) finish(ctx context.Context, missing map[string]int64) error {
 			}
 			st.PrunedSeq = expired
 		}
-		st.Complete, st.DocVersion = 1, docVersion
+		if !b.partial {
+			st.Complete, st.DocVersion = 1, docVersion
+		}
 		return nil
 	})
 }

@@ -29,6 +29,10 @@ func (l *walkLib) WalkTracks(_ context.Context, fn func([]library.IndexedTrack) 
 	return fn(l.tracks)
 }
 
+func (l *walkLib) ScanStatus(context.Context) (core.ScanStatus, error) {
+	return core.ScanStatus{Count: len(l.tracks), LastScan: "2027-01-01T00:00:00Z"}, nil
+}
+
 type fakeBus struct{ events []Event }
 
 func (b *fakeBus) Publish(ev events.Event) { b.events = append(b.events, ev.Payload.(Event)) }
