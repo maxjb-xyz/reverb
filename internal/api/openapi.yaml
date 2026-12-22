@@ -1133,6 +1133,143 @@ paths:
                 downloads: { type: boolean }
                 weeklyCap: { type: integer, minimum: 0, maximum: 500 }
       responses: { "200": { description: "the saved settings" }, "400": { description: invalid settings }, "403": { description: not a manager } }
+  /following:
+    get:
+      summary: The artists the session user follows, by name.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Only names that contain this." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  artists: { type: array, items: { $ref: "#/components/schemas/FollowedArtist" } }
+                  total: { type: integer, description: How many match in all }
+                required: [artists, total]
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    post:
+      summary: >
+        Follow an artist, from the library or a search source. Following an
+        artist already followed is fine. The releases that are already out are
+        recorded without an alert. Nothing is ever downloaded because of a follow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source: { type: string, description: "library, or a search source such as deezer" }
+                externalId: { type: string, description: The artist's id there }
+              required: [source, externalId]
+      responses:
+        "200":
+          description: The followed artist
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowedArtist" } } }
+        "400": { description: "missing fields, or a source that isn't set up", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: the library or source could not be asked, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /following/{id}:
+    delete:
+      summary: Unfollow an artist. Only the session user's own follow is touched; not following is fine.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string }, description: "id from GET /following or /following/status" }]
+      responses:
+        "200":
+          description: Not following now
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowStatus" } } }
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /following/status:
+    get:
+      summary: Whether the session user follows an artist.
+      parameters:
+        - { name: source, in: query, required: true, schema: { type: string } }
+        - { name: externalId, in: query, required: true, schema: { type: string } }
+        - { name: name, in: query, schema: { type: string }, description: "The artist's name. With it, an artist followed from another source is recognised." }
+      responses:
+        "200":
+          description: Status
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowStatus" } } }
+        "400": { description: missing parameters, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: the library could not be asked, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /following/releases:
+    get:
+      summary: >
+        Releases of the last 60 days by artists the session user follows, newest
+        first, with what the library has of each. Filled by a daily check, so a
+        new follow shows up after its first one.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Releases
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  releases: { type: array, items: { $ref: "#/components/schemas/FollowedRelease" } }
+                required: [releases]
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /following/prefs:
+    get:
+      summary: The session user's settings for followed artists.
+      responses:
+        "200":
+          description: Settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowPrefs" } } }
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    put:
+      summary: Save the session user's settings for followed artists.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FollowPrefs" } } }
+      responses:
+        "200":
+          description: The saved settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowPrefs" } } }
+        "400": { description: notify is missing, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: following unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /notifications:
+    get:
+      summary: The session user's 50 latest notifications. New ones also arrive on /ws as type notification.
+      responses:
+        "200":
+          description: Notifications, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  unread: { type: integer }
+                required: [notifications, unread]
+        "503": { description: notifications unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /notifications/read:
+    post:
+      summary: Mark notifications read. Without ids, all of them.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: How many are still unread
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { unread: { type: integer } }
+                required: [unread]
+        "503": { description: notifications unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /ws:
     get:
       summary: >
@@ -1337,6 +1474,80 @@ components:
       properties:
         error: { type: string }
       required: [error]
+    FollowedArtist:
+      type: object
+      properties:
+        id: { type: string, description: "The followed artist. Unfollow by this." }
+        name: { type: string }
+        source: { type: string, description: "With externalId, opens the artist page: library when the artist is in it, else a search source. Missing when neither has the artist now." }
+        externalId: { type: string }
+        coverUrl: { type: string }
+        coverArtId: { type: string, description: "For /cover/{id}" }
+        followedAt: { type: integer, description: unix seconds }
+      required: [id, name, followedAt]
+    FollowStatus:
+      type: object
+      properties:
+        following: { type: boolean }
+        id: { type: string, description: "The followed artist, when following" }
+      required: [following]
+    FollowPrefs:
+      type: object
+      properties:
+        notify: { type: boolean, description: "Send a notification about new releases. On until switched off." }
+      required: [notify]
+    FollowedRelease:
+      type: object
+      properties:
+        source: { type: string, description: "With externalId, opens the album page" }
+        externalId: { type: string }
+        name: { type: string }
+        artist: { type: string }
+        artistId: { type: string, description: The followed artist's id }
+        coverUrl: { type: string }
+        kind: { type: string, enum: [album, single] }
+        releaseDate: { type: string, description: "YYYY-MM-DD, or YYYY-MM when the source knows no more" }
+        state: { type: string, enum: [full, partial, none], description: "How much of it the library has, judged by title" }
+        ownedCount: { type: integer }
+        totalTracks: { type: integer, description: 0 when unknown }
+        libraryAlbumId: { type: string }
+      required: [source, externalId, name, artist, artistId, kind, releaseDate, state, ownedCount, totalTracks]
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        type:
+          type: string
+          description: >
+            request_pending, request_approved, request_denied, request_fulfilled
+            or new_release. More may be added: show title and body for a type
+            you don't know.
+        title: { type: string }
+        body: { type: string }
+        requestId: { type: string, description: Set for request types }
+        read: { type: boolean }
+        createdAt: { type: integer, description: unix seconds }
+        data:
+          type: object
+          description: Set for new_release
+          properties:
+            releaseCount: { type: integer, description: How many releases it is about }
+            releases:
+              type: array
+              description: "Newest first, at most 20"
+              items:
+                type: object
+                properties:
+                  source: { type: string, description: "With externalId, opens the album page" }
+                  externalId: { type: string }
+                  name: { type: string }
+                  artist: { type: string }
+                  coverUrl: { type: string }
+                  kind: { type: string, enum: [album, single] }
+                  releaseDate: { type: string }
+                required: [source, externalId, name, artist, kind]
+      required: [id, userId, type, title, body, read, createdAt]
     ReplayGain:
       type: object
       description: Loudness data from the file's tags. Values the file lacks are left out.

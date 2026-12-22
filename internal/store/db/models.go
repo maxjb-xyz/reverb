@@ -52,6 +52,26 @@ type ArtistExternalMap struct {
 	CreatedAt        int64   `json:"created_at"`
 }
 
+type ArtistFollow struct {
+	UserID    string `json:"user_id"`
+	ArtistID  string `json:"artist_id"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type ArtistRelease struct {
+	ArtistID    string `json:"artist_id"`
+	Source      string `json:"source"`
+	Kind        string `json:"kind"`
+	TitleKey    string `json:"title_key"`
+	ExternalID  string `json:"external_id"`
+	Name        string `json:"name"`
+	CoverUrl    string `json:"cover_url"`
+	ReleaseDate string `json:"release_date"`
+	TotalTracks int64  `json:"total_tracks"`
+	State       string `json:"state"`
+	FirstSeenAt int64  `json:"first_seen_at"`
+}
+
 type ArtistSimilar struct {
 	ArtistKey         string `json:"artist_key"`
 	Source            string `json:"source"`
@@ -161,6 +181,29 @@ type DownloadJob struct {
 	DownloaderRef  string         `json:"downloader_ref"`
 	InitiatedBy    sql.NullString `json:"initiated_by"`
 	CanonicalID    string         `json:"canonical_id"`
+}
+
+type FollowPref struct {
+	UserID    string `json:"user_id"`
+	Notify    int64  `json:"notify"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type FollowedArtist struct {
+	ID        string `json:"id"`
+	ArtistKey string `json:"artist_key"`
+	Name      string `json:"name"`
+	CoverUrl  string `json:"cover_url"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type FollowedArtistSource struct {
+	ArtistID    string `json:"artist_id"`
+	Source      string `json:"source"`
+	ExternalID  string `json:"external_id"`
+	CheckedAt   int64  `json:"checked_at"`
+	NextCheckAt int64  `json:"next_check_at"`
+	Failures    int64  `json:"failures"`
 }
 
 type Invite struct {
@@ -326,6 +369,7 @@ type Notification struct {
 	RequestID sql.NullString `json:"request_id"`
 	Read      int64          `json:"read"`
 	CreatedAt int64          `json:"created_at"`
+	DataJson  string         `json:"data_json"`
 }
 
 type Play struct {
@@ -336,6 +380,16 @@ type Play struct {
 	MsPlayed  int64  `json:"ms_played"`
 	Completed int64  `json:"completed"`
 	CreatedAt int64  `json:"created_at"`
+}
+
+type ReleaseAlert struct {
+	UserID     string `json:"user_id"`
+	ArtistID   string `json:"artist_id"`
+	Kind       string `json:"kind"`
+	TitleKey   string `json:"title_key"`
+	Source     string `json:"source"`
+	CreatedAt  int64  `json:"created_at"`
+	NotifiedAt int64  `json:"notified_at"`
 }
 
 type Request struct {

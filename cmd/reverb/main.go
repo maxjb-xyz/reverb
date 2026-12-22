@@ -27,6 +27,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/download/spotdl"
 	"github.com/maxjb-xyz/reverb/internal/engine"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/follow"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/library/embedded"
@@ -225,7 +226,14 @@ func main() {
 	_ = engineDeezer.Init(nil)
 	engineLive := engineSources(reloader.servicesProvider(), engineDeezer, engineDeezerOn(st.Q().GetSetting))
 	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{Backend: reloader.libraryIdentity})
-	reloader.onReload = indexSvc.Kick
+	// Followed artists: asks the enabled search sources about new releases once
+	// a day per artist. It never downloads anything.
+	followSvc := follow.New(st.DB(), follow.Live(reloader.servicesProvider()), bus, time.Now, follow.Options{})
+	followSvc.Start(ctx, 4*time.Minute, 10*time.Minute)
+	reloader.onReload = func() {
+		indexSvc.Kick()
+		followSvc.SourcesChanged()
+	}
 	libChanged := make(chan struct{}, 1)
 	{
 		evs, _ := bus.Subscribe(download.TopicLibraryUpdate)
@@ -381,6 +389,7 @@ func main() {
 		Engine:        engineSvc,
 		Mixes:         mixSvc,
 		Discover:      discoverSvc,
+		Follow:        followSvc,
 		Lyrics: &lyrics.Service{
 			Store: st.Q(),
 			Client: &lyrics.LRCLibClient{
