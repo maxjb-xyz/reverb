@@ -33,6 +33,7 @@ var wsTopics = []string{
 	download.TopicRemoved,
 	request.TopicCreated,
 	request.TopicUpdated,
+	request.TopicCanceled,
 	"notification",
 	playlistshare.TopicChanged,
 	likes.TopicChanged,
@@ -45,6 +46,7 @@ var wsTopics = []string{
 //   - request.updated: forward only to the connection whose cu.ID matches the
 //     payload's TargetUserID. A malformed (non-RequestEvent) payload returns false.
 //   - request.created: forward only to connections with CapManageRequests.
+//   - request.canceled: those, and the user who made the request.
 //   - playlist.changed: forward only to people who can see that playlist.
 //   - notification, likes.changed: forward only to the user they are about.
 //   - all other topics: always forward (preserves existing download event behavior).
@@ -58,6 +60,9 @@ func wsShouldForward(cu auth.CurrentUser, ev events.Event) bool {
 		return cu.ID == re.TargetUserID
 	case request.TopicCreated:
 		return cu.Has(auth.CapManageRequests)
+	case request.TopicCanceled:
+		re, ok := ev.Payload.(core.RequestEvent)
+		return ok && (cu.ID == re.Request.RequestedBy || cu.Has(auth.CapManageRequests))
 	case "notification":
 		ne, ok := ev.Payload.(core.NotificationEvent)
 		return ok && cu.ID == ne.TargetUserID

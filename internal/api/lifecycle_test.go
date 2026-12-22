@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,4 +268,26 @@ func TestResetPasswordOfUnknownUserIs404(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("= %d %s, want 404", rec.Code, rec.Body)
 	}
+}
+
+// A withdrawn request reaches the people who saw it: managers and the one who asked.
+func TestSocketSaysWhenARequestIsCanceled(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	bob, boss := dialDevice(t, ctx, e.hs, e.token, "phone"), dialDevice(t, ctx, e.hs, e.admin, "desk")
+	readUntil(t, ctx, bob, isSession)
+	readUntil(t, ctx, boss, isSession)
+	canceled := func(by string) events.Event {
+		return events.Event{Topic: request.TopicCanceled, Payload: core.RequestEvent{Request: core.Request{ID: "of-" + by, RequestedBy: by}}}
+	}
+	e.bus.Publish(canceled("someone"))
+	readUntil(t, ctx, boss, func(f wsFrame) bool { return f.Type == request.TopicCanceled })
+	e.bus.Publish(canceled(e.bob))
+	readUntil(t, ctx, bob, func(f wsFrame) bool {
+		if strings.Contains(string(f.Payload), "of-someone") {
+			t.Fatal("bob was told about somebody else's request")
+		}
+		return f.Type == request.TopicCanceled
+	})
 }

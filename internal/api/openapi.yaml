@@ -3768,6 +3768,7 @@ paths:
           library.indexed: { $ref: "#/components/schemas/EmptyPayload" }
           request.created: { $ref: "#/components/schemas/RequestEvent" }
           request.updated: { $ref: "#/components/schemas/RequestEvent" }
+          request.canceled: { $ref: "#/components/schemas/RequestEvent" }
           notification: { $ref: "#/components/schemas/NotificationEvent" }
           playlist.changed: { $ref: "#/components/schemas/PlaylistChangedEvent" }
           likes.changed: { $ref: "#/components/schemas/LikesChangedEvent" }
@@ -5984,7 +5985,9 @@ components:
       required: [artistIds, albumIds]
     RequestEvent:
       type: object
-      description: request.created goes to people who can manage requests, request.updated to the one who asked.
+      description: >-
+        request.created goes to people who can manage requests, request.updated to the one
+        who asked. request.canceled goes to both: the request is gone.
       properties:
         request: { $ref: "#/components/schemas/Request" }
         targetUserId: { type: string }
