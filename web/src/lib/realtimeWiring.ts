@@ -7,6 +7,7 @@ import { getDownloads, getQueueState } from './downloadApi'
 import { usePlayer } from './playerStore'
 import { getMyRequests, getAllRequests, useRequestStore, type RequestEventPayload } from './requestApi'
 import { getNotifications, useNotificationStore, type Notification } from './notificationApi'
+import { invalidateFollowing } from './followApi'
 import { useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import { usePendingPlay } from './pendingPlayStore'
@@ -120,7 +121,9 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           break
         }
         case 'notification': {
-          useNotificationStore.getState().add((frame.payload as { notification: Notification }).notification)
+          const { notification } = frame.payload as { notification: Notification }
+          useNotificationStore.getState().add(notification)
+          if (notification.type === 'new_release') invalidateFollowing(qc)
           break
         }
         case 'request.updated': {

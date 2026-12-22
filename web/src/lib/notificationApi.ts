@@ -10,6 +10,33 @@ export interface Notification {
   requestId?: string
   read: boolean
   createdAt: number
+  /** Set on new_release. */
+  data?: {
+    releaseCount?: number
+    /** Newest first; a big batch is cut short. */
+    releases?: NotificationRelease[]
+  }
+}
+
+export interface NotificationRelease {
+  source: string
+  externalId: string
+  name: string
+  artist: string
+  coverUrl?: string
+  kind: string
+  releaseDate?: string
+}
+
+/** Where a notification leads, or null when this app doesn't know its type. */
+export function notificationPath(n: Notification): string | null {
+  if (n.type.startsWith('request_')) return '/requests'
+  if (n.type === 'new_release') {
+    const releases = n.data?.releases ?? []
+    if (releases.length === 1) return `/album/${encodeURIComponent(releases[0].source)}/${encodeURIComponent(releases[0].externalId)}`
+    return '/library?view=following'
+  }
+  return null
 }
 
 // --- API functions ---

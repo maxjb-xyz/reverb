@@ -441,6 +441,17 @@ describe('useRealtime', () => {
     expect(useNotificationStore.getState().unread).toBe(1)
   })
 
+  it('a new release notification refreshes the followed releases', () => {
+    mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
+    renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+    const notif: Notification = { id: 'n9', userId: 'u1', type: 'new_release', title: 'New', body: 'Fresh', read: false, createdAt: 5000 }
+    invalidateSpy.mockClear()
+    sockets[0].onmessage?.(frame('notification', { notification: { ...notif, id: 'n8', type: 'request_denied' } }))
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    sockets[0].onmessage?.(frame('notification', { notification: notif }))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['library', 'following-releases'] })
+  })
+
   it('a notification WS frame for a read notification does not bump unread', async () => {
     mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
 

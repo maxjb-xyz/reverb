@@ -271,4 +271,22 @@ describe('NotificationBell', () => {
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }))
     expect(screen.getByText('1m ago')).toBeInTheDocument()
   })
+
+  // --- Where a click leads ---
+
+  const fresh = { source: 'deezer', externalId: '7', name: 'Fresh', artist: 'Zed', kind: 'album' }
+  it.each([
+    ['one new release', { type: 'new_release', data: { releaseCount: 1, releases: [fresh] } }, '/album/deezer/7'],
+    ['many new releases', { type: 'new_release', data: { releaseCount: 2, releases: [fresh, { ...fresh, externalId: '8' }] } }, '/library?view=following'],
+    ['a type from a newer server', { type: 'something_else' }, null],
+  ])('%s', (_, over, path) => {
+    const n = makeNotification({ title: 'Hello', ...over })
+    useNotificationStore.setState({ byId: { [n.id]: n }, unread: 1 })
+    renderBell()
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hello' }))
+    expect(postMarkRead).toHaveBeenCalledWith(['n1'])
+    if (path) expect(mockNavigate).toHaveBeenCalledWith(path)
+    else expect(mockNavigate).not.toHaveBeenCalled()
+  })
 })

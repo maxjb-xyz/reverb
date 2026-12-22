@@ -5,6 +5,7 @@ import { useToastStore } from '../../lib/toastStore'
 import { adapterDisplayName } from '../../lib/displayNames'
 import { useAuthStore, isManagerCaps } from '../../lib/authStore'
 import { DiscoverSettings } from './DiscoverSettings'
+import { FollowSettings } from './FollowSettings'
 
 /** Managers see how much of the library the recommendation index covers. */
 function IndexStatusRow() {
@@ -92,7 +93,7 @@ function AnalysisStatusRow() {
 }
 
 /**
- * Settings → Recommendations: Discover Weekly, then the songs and artists the
+ * Settings → Recommendations: Discover Weekly, new release alerts, then the songs and artists the
  * user said "not for me" to, with a way to bring each back.
  */
 export function RecommendationsSection() {
@@ -109,6 +110,7 @@ export function RecommendationsSection() {
       {isManager && <EngineDeezerRow />}
       {isManager && <AnalysisStatusRow />}
       <DiscoverSettings isManager={isManager} />
+      <FollowSettings />
       <div>
         <div className="text-sm font-bold text-text-primary">Hidden from recommendations</div>
         <div className="mt-0.5 text-xs text-text-secondary">
