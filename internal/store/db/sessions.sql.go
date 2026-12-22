@@ -20,14 +20,19 @@ func (q *Queries) BackfillSessionUser(ctx context.Context, userID sql.NullString
 }
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (id, token_hash, user_id, expires_at) VALUES (?, ?, ?, ?)
+INSERT INTO sessions (id, token_hash, user_id, created_at, expires_at, last_seen, device_name, device_kind)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateSessionParams struct {
-	ID        string         `json:"id"`
-	TokenHash string         `json:"token_hash"`
-	UserID    sql.NullString `json:"user_id"`
-	ExpiresAt int64          `json:"expires_at"`
+	ID         string         `json:"id"`
+	TokenHash  string         `json:"token_hash"`
+	UserID     sql.NullString `json:"user_id"`
+	CreatedAt  int64          `json:"created_at"`
+	ExpiresAt  int64          `json:"expires_at"`
+	LastSeen   int64          `json:"last_seen"`
+	DeviceName string         `json:"device_name"`
+	DeviceKind string         `json:"device_kind"`
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -35,7 +40,11 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.ID,
 		arg.TokenHash,
 		arg.UserID,
+		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.LastSeen,
+		arg.DeviceName,
+		arg.DeviceKind,
 	)
 	return err
 }
@@ -58,6 +67,23 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
+const deleteSessionForUser = `-- name: DeleteSessionForUser :execrows
+DELETE FROM sessions WHERE id = ? AND user_id = ?
+`
+
+type DeleteSessionForUserParams struct {
+	ID     string         `json:"id"`
+	UserID sql.NullString `json:"user_id"`
+}
+
+func (q *Queries) DeleteSessionForUser(ctx context.Context, arg DeleteSessionForUserParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSessionForUser, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteSessionsForUserExcept = `-- name: DeleteSessionsForUserExcept :exec
 DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?
 `
@@ -73,7 +99,7 @@ func (q *Queries) DeleteSessionsForUserExcept(ctx context.Context, arg DeleteSes
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, token_hash, created_at, expires_at, last_seen, user_id FROM sessions WHERE token_hash = ?
+SELECT id, token_hash, created_at, expires_at, last_seen, user_id, device_name, device_kind FROM sessions WHERE token_hash = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, tokenHash string) (Session, error) {
@@ -86,6 +112,78 @@ func (q *Queries) GetSession(ctx context.Context, tokenHash string) (Session, er
 		&i.ExpiresAt,
 		&i.LastSeen,
 		&i.UserID,
+		&i.DeviceName,
+		&i.DeviceKind,
 	)
 	return i, err
+}
+
+const listSessionsForUser = `-- name: ListSessionsForUser :many
+SELECT id, token_hash, created_at, expires_at, last_seen, user_id, device_name, device_kind FROM sessions WHERE user_id = ? AND expires_at >= ? ORDER BY last_seen DESC, created_at DESC
+`
+
+type ListSessionsForUserParams struct {
+	UserID    sql.NullString `json:"user_id"`
+	ExpiresAt int64          `json:"expires_at"`
+}
+
+func (q *Queries) ListSessionsForUser(ctx context.Context, arg ListSessionsForUserParams) ([]Session, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsForUser, arg.UserID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Session
+	for rows.Next() {
+		var i Session
+		if err := rows.Scan(
+			&i.ID,
+			&i.TokenHash,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.LastSeen,
+			&i.UserID,
+			&i.DeviceName,
+			&i.DeviceKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const renewSession = `-- name: RenewSession :exec
+UPDATE sessions SET last_seen = ?, expires_at = ? WHERE id = ?
+`
+
+type RenewSessionParams struct {
+	LastSeen  int64  `json:"last_seen"`
+	ExpiresAt int64  `json:"expires_at"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) error {
+	_, err := q.db.ExecContext(ctx, renewSession, arg.LastSeen, arg.ExpiresAt, arg.ID)
+	return err
+}
+
+const touchSession = `-- name: TouchSession :exec
+UPDATE sessions SET last_seen = ? WHERE id = ?
+`
+
+type TouchSessionParams struct {
+	LastSeen int64  `json:"last_seen"`
+	ID       string `json:"id"`
+}
+
+func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
+	_, err := q.db.ExecContext(ctx, touchSession, arg.LastSeen, arg.ID)
+	return err
 }

@@ -321,6 +321,8 @@ func (s *Server) routes() {
 			pr.Patch("/account/profile", s.handleChangeUsername)
 			pr.Post("/account/password", s.handleChangePassword)
 			pr.Post("/account/logout-all", s.handleLogoutAll)
+			pr.Get("/account/sessions", s.handleListSessions)
+			pr.Delete("/account/sessions/{id}", s.handleDeleteSession)
 			pr.Get("/me", s.handleMe)
 			pr.Get("/config/pending-restart", s.handlePendingRestart)
 			pr.Get("/library/status", s.handleLibraryStatus)

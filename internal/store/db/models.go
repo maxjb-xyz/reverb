@@ -325,12 +325,14 @@ type ScrobbleQueue struct {
 }
 
 type Session struct {
-	ID        string         `json:"id"`
-	TokenHash string         `json:"token_hash"`
-	CreatedAt int64          `json:"created_at"`
-	ExpiresAt int64          `json:"expires_at"`
-	LastSeen  int64          `json:"last_seen"`
-	UserID    sql.NullString `json:"user_id"`
+	ID         string         `json:"id"`
+	TokenHash  string         `json:"token_hash"`
+	CreatedAt  int64          `json:"created_at"`
+	ExpiresAt  int64          `json:"expires_at"`
+	LastSeen   int64          `json:"last_seen"`
+	UserID     sql.NullString `json:"user_id"`
+	DeviceName string         `json:"device_name"`
+	DeviceKind string         `json:"device_kind"`
 }
 
 type Setting struct {

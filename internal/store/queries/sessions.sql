@@ -1,5 +1,6 @@
 -- name: CreateSession :exec
-INSERT INTO sessions (id, token_hash, user_id, expires_at) VALUES (?, ?, ?, ?);
+INSERT INTO sessions (id, token_hash, user_id, created_at, expires_at, last_seen, device_name, device_kind)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetSession :one
 SELECT * FROM sessions WHERE token_hash = ?;
@@ -15,3 +16,15 @@ DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?;
 
 -- name: BackfillSessionUser :exec
 UPDATE sessions SET user_id = ? WHERE user_id IS NULL;
+
+-- name: ListSessionsForUser :many
+SELECT * FROM sessions WHERE user_id = ? AND expires_at >= ? ORDER BY last_seen DESC, created_at DESC;
+
+-- name: TouchSession :exec
+UPDATE sessions SET last_seen = ? WHERE id = ?;
+
+-- name: RenewSession :exec
+UPDATE sessions SET last_seen = ?, expires_at = ? WHERE id = ?;
+
+-- name: DeleteSessionForUser :execrows
+DELETE FROM sessions WHERE id = ? AND user_id = ?;

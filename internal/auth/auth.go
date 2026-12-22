@@ -17,10 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const (
-	keyAdminHash = "admin_password_hash"
-	sessionTTL   = 30 * 24 * time.Hour
-)
+const keyAdminHash = "admin_password_hash"
 
 var (
 	ErrInvalidCreds   = errors.New("invalid credentials")
@@ -62,6 +59,11 @@ type Querier interface {
 	GetSession(ctx context.Context, tokenHash string) (db.Session, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUserExcept(ctx context.Context, arg db.DeleteSessionsForUserExceptParams) error
+	DeleteExpiredSessions(ctx context.Context, expiresAt int64) error
+	ListSessionsForUser(ctx context.Context, arg db.ListSessionsForUserParams) ([]db.Session, error)
+	TouchSession(ctx context.Context, arg db.TouchSessionParams) error
+	RenewSession(ctx context.Context, arg db.RenewSessionParams) error
+	DeleteSessionForUser(ctx context.Context, arg db.DeleteSessionForUserParams) (int64, error)
 	BackfillSessionUser(ctx context.Context, userID sql.NullString) error
 	// users
 	CountUsers(ctx context.Context) (int64, error)
@@ -93,8 +95,9 @@ type Querier interface {
 }
 
 type Service struct {
-	q   Querier
-	now func() time.Time
+	q       Querier
+	now     func() time.Time
+	touched touchThrottle
 }
 
 func NewService(q Querier, now func() time.Time) *Service {
@@ -110,6 +113,8 @@ type CurrentUser struct {
 	IsOwner   bool            `json:"isOwner"`
 	CreatedAt int64           `json:"createdAt"`
 	Caps      map[string]bool `json:"-"`
+	// SessionID is the session behind this request; empty outside a request.
+	SessionID string `json:"-"`
 }
 
 func (u CurrentUser) Has(cap string) bool { return u.Caps[cap] }
@@ -169,54 +174,6 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 func hashToken(tok string) string {
 	sum := sha256.Sum256([]byte(tok))
 	return hex.EncodeToString(sum[:])
-}
-
-// CreateSession mints a new session token bound to userID.
-func (s *Service) CreateSession(ctx context.Context, userID string) (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	tok := base64.RawURLEncoding.EncodeToString(raw)
-	if err := s.q.CreateSession(ctx, db.CreateSessionParams{
-		ID:        uuid.NewString(),
-		TokenHash: hashToken(tok),
-		UserID:    sql.NullString{String: userID, Valid: true},
-		ExpiresAt: s.now().Add(sessionTTL).Unix(),
-	}); err != nil {
-		return "", err
-	}
-	return tok, nil
-}
-
-// ResolveSession validates a session token and returns the current user with
-// resolved capabilities. It also bumps the user's last_seen.
-func (s *Service) ResolveSession(ctx context.Context, tok string) (CurrentUser, error) {
-	if tok == "" {
-		return CurrentUser{}, errors.New("no token")
-	}
-	sess, err := s.q.GetSession(ctx, hashToken(tok))
-	if err != nil || sess.ExpiresAt < s.now().Unix() || !sess.UserID.Valid {
-		return CurrentUser{}, errors.New("invalid session")
-	}
-	u, err := s.q.GetUserByID(ctx, sess.UserID.String)
-	if err != nil || u.Disabled == 1 {
-		return CurrentUser{}, errors.New("invalid user")
-	}
-	caps, roleName, err := s.resolveCaps(ctx, u.RoleID)
-	if err != nil {
-		return CurrentUser{}, err
-	}
-	_ = s.q.TouchUserLastSeen(ctx, u.ID)
-	return CurrentUser{
-		ID:        u.ID,
-		Username:  u.Username,
-		RoleID:    u.RoleID,
-		RoleName:  roleName,
-		IsOwner:   u.IsOwner == 1,
-		CreatedAt: u.CreatedAt,
-		Caps:      caps,
-	}, nil
 }
 
 // ErrNoUser means the account doesn't exist or is disabled.
