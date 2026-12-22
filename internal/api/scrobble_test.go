@@ -583,15 +583,16 @@ func TestPlays_LinkedUserEnqueuesScrobble(t *testing.T) {
 	// Seed an active link for the owner so Enqueue does not no-op.
 	seedLink(t, st, ownerID)
 
-	body := `{
+	// Recent: Last.fm refuses plays older than two weeks, so those are not queued.
+	body := fmt.Sprintf(`{
 		"Title": "Hurt",
 		"Artist": "Johnny Cash",
 		"Album": "American IV",
 		"DurationMs": 218000,
 		"MsPlayed": 218000,
 		"Completed": true,
-		"PlayedAt": 1719000000
-	}`
+		"PlayedAt": %d
+	}`, time.Now().Unix()-300)
 	rec := do(t, srv, cookie, http.MethodPost, "/api/v1/plays", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /plays = %d, want 200; body: %s", rec.Code, rec.Body.String())

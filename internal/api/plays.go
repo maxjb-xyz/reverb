@@ -1,20 +1,22 @@
 package api
 
 import (
-	"log"
+	"context"
+	"errors"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/maxjb-xyz/reverb/internal/play"
 	"github.com/maxjb-xyz/reverb/internal/scrobble"
+	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
 // handlePlay serves POST /api/v1/plays.
 // Decodes a play.PlayInput from the request body, records it for the session
 // user via play.Service.RecordPlay, and responds 200 with {"id": playID}. The
 // player sends the play once it qualifies (half the song or four minutes), then
-// reports the final listened time with PATCH /plays/{id}.
+// reports the final listened time with PATCH /plays/{id}. With a ClientID in the
+// body the request can be repeated safely: a repeat answers with the same id.
 func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Play == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "play service unavailable"})
@@ -32,33 +34,36 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := s.deps.Play.RecordPlay(r.Context(), cu.ID, in)
+	id, _, err := s.recordPlay(r.Context(), cu.ID, in)
+	if errors.Is(err, play.ErrInvalid) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
 
-	// Enqueue for scrobbling if the scrobble service is wired in.
-	// Resolve played_at: use the body value when set; fall back to now.
-	if s.deps.Scrobble != nil {
-		playedAt := in.PlayedAt
-		if playedAt == 0 {
-			playedAt = time.Now().Unix()
+// recordPlay stores a play and queues its scrobble in one transaction: after a
+// crash or an error either both are there or neither is, so a client that
+// retries with the same ClientID never loses or doubles a scrobble.
+func (s *Server) recordPlay(ctx context.Context, userID string, in play.PlayInput) (id string, repeat bool, err error) {
+	return s.deps.Play.RecordPlayWith(ctx, userID, in, func(q *db.Queries, in play.PlayInput) error {
+		if s.deps.Scrobble == nil {
+			return nil
 		}
-		if err := s.deps.Scrobble.Enqueue(r.Context(), cu.ID, scrobble.ScrobblePlay{
+		return s.deps.Scrobble.EnqueueIn(ctx, q, userID, scrobble.ScrobblePlay{
 			Track: scrobble.Track{
 				Title:      in.Title,
 				Artist:     in.Artist,
 				Album:      in.Album,
 				DurationMs: in.DurationMs,
 			},
-			PlayedAt: playedAt,
-		}); err != nil {
-			log.Printf("scrobble: enqueue after play user=%s: %v", cu.ID, err)
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+			PlayedAt: in.PlayedAt,
+		})
+	})
 }
 
 // playProgressInput is the PATCH /plays/{id} body: the final listened time and

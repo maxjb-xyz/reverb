@@ -3,9 +3,14 @@ package play
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/catalog"
+	"github.com/maxjb-xyz/reverb/internal/report"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
@@ -20,11 +25,18 @@ type PlayInput struct {
 	MsPlayed       int
 	Completed      bool
 	PlayedAt       int64 // unix seconds; 0 means "use now"
+	// ClientID is the client's own id for this play. Optional; it makes sending
+	// the play again safe (see RecordPlayWith).
+	ClientID string
 }
+
+// ErrInvalid is returned for a play that can never be stored as sent.
+var ErrInvalid = errors.New("play: invalid input")
 
 // Querier is the narrow persistence slice play needs. *db.Queries satisfies it.
 type Querier interface {
-	InsertPlay(ctx context.Context, arg db.InsertPlayParams) error
+	InTx(ctx context.Context, fn func(*db.Queries) error) error
+	GetClientReceipt(ctx context.Context, arg db.GetClientReceiptParams) (string, error)
 	UpdatePlayProgress(ctx context.Context, arg db.UpdatePlayProgressParams) error
 	DeletePlay(ctx context.Context, arg db.DeletePlayParams) error
 	CountPlaysByCatalog(ctx context.Context, arg db.CountPlaysByCatalogParams) (int64, error)
@@ -62,6 +74,41 @@ func (s *Service) Record(ctx context.Context, userID string, in PlayInput) error
 // RecordPlay is Record that also returns the new play's id, so the caller can
 // later report the final listened time with UpdateProgress.
 func (s *Service) RecordPlay(ctx context.Context, userID string, in PlayInput) (string, error) {
+	id, _, err := s.RecordPlayWith(ctx, userID, in, nil)
+	return id, err
+}
+
+// RecordPlayWith is RecordPlay that also runs with() in the same transaction as
+// the insert, so the play and whatever with() writes are both stored or neither
+// is. with() receives the play as stored: PlayedAt is always set.
+//
+// With in.ClientID set the call is safe to repeat, also concurrently: the first
+// one stores the play and runs with(); later ones return the same id with
+// repeat = true. A repeat's only effect is to raise the listened time and the
+// completed flag, exactly like UpdateProgress, so a client may send a play again
+// once it knows how it ended. The id belongs to userID: another user's identical
+// id is a different play. Bad input gives an error wrapping ErrInvalid.
+func (s *Service) RecordPlayWith(
+	ctx context.Context, userID string, in PlayInput, with func(q *db.Queries, in PlayInput) error,
+) (id string, repeat bool, err error) {
+	now := s.now()
+	if in.ClientID != "" {
+		if in, err = check(in, now); err != nil {
+			return "", false, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		// The usual repeat: answer without touching the catalog.
+		ref, err := s.q.GetClientReceipt(ctx, receiptKey(userID, in.ClientID))
+		if err == nil {
+			return ref, true, s.UpdateProgress(ctx, userID, ref, in.MsPlayed, in.Completed)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
+	}
+	if in.PlayedAt == 0 {
+		in.PlayedAt = now.Unix()
+	}
+
 	cid, err := s.cat.CanonicalFor(ctx, catalog.Identity{
 		Kind:       "track",
 		Title:      in.Title,
@@ -72,12 +119,7 @@ func (s *Service) RecordPlay(ctx context.Context, userID string, in PlayInput) (
 		// Source and ExternalID intentionally empty.
 	})
 	if err != nil {
-		return "", err
-	}
-
-	played := in.PlayedAt
-	if played == 0 {
-		played = s.now().Unix()
+		return "", false, err
 	}
 
 	completed := int64(0)
@@ -85,19 +127,76 @@ func (s *Service) RecordPlay(ctx context.Context, userID string, in PlayInput) (
 		completed = 1
 	}
 
-	id := s.idgen()
-	if err := s.q.InsertPlay(ctx, db.InsertPlayParams{
-		ID:        id,
-		UserID:    userID,
-		CatalogID: cid,
-		PlayedAt:  played,
-		MsPlayed:  int64(in.MsPlayed),
-		Completed: completed,
-		CreatedAt: s.now().Unix(),
-	}); err != nil {
-		return "", err
+	id = s.idgen()
+	err = s.q.InTx(ctx, func(q *db.Queries) error {
+		if in.ClientID != "" {
+			n, err := q.InsertClientReceipt(ctx, db.InsertClientReceiptParams{
+				UserID: userID, Kind: report.KindPlay, ClientID: in.ClientID, RefID: id, CreatedAt: now.Unix(),
+			})
+			if err != nil {
+				return err
+			}
+			if n == 0 { // a concurrent request got there first
+				repeat = true
+				return nil
+			}
+		}
+		if err := q.InsertPlay(ctx, db.InsertPlayParams{
+			ID:        id,
+			UserID:    userID,
+			CatalogID: cid,
+			PlayedAt:  in.PlayedAt,
+			MsPlayed:  int64(in.MsPlayed),
+			Completed: completed,
+			CreatedAt: now.Unix(),
+		}); err != nil {
+			return err
+		}
+		if with != nil {
+			return with(q, in)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", false, err
 	}
-	return id, nil
+	if repeat {
+		ref, err := s.q.GetClientReceipt(ctx, receiptKey(userID, in.ClientID))
+		if err != nil {
+			return "", false, err
+		}
+		return ref, true, s.UpdateProgress(ctx, userID, ref, in.MsPlayed, in.Completed)
+	}
+	return id, false, nil
+}
+
+func receiptKey(userID, clientID string) db.GetClientReceiptParams {
+	return db.GetClientReceiptParams{UserID: userID, Kind: report.KindPlay, ClientID: clientID}
+}
+
+// check validates a play that carries a client id and settles its time.
+func check(in PlayInput, now time.Time) (PlayInput, error) {
+	if !report.ValidID(in.ClientID) {
+		return in, errors.New("bad client id")
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return in, errors.New("title is required")
+	}
+	if err := report.CheckText(in.LibraryTrackID, in.Title, in.Artist, in.Album, in.ISRC); err != nil {
+		return in, err
+	}
+	if err := report.CheckMs(in.DurationMs); err != nil {
+		return in, err
+	}
+	if err := report.CheckMs(in.MsPlayed); err != nil {
+		return in, err
+	}
+	if in.PlayedAt == 0 {
+		return in, nil // now
+	}
+	at, err := report.CheckTime(in.PlayedAt, now)
+	in.PlayedAt = at
+	return in, err
 }
 
 // UpdateProgress records the final listened time of a play owned by userID.

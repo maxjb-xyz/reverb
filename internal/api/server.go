@@ -369,6 +369,7 @@ func (s *Server) routes() {
 			pr.Get("/notifications", s.handleListNotifications)
 			pr.Post("/notifications/read", s.handleMarkNotificationsRead)
 			pr.Post("/plays", s.handlePlay)
+			pr.Post("/plays/batch", s.handlePlaysBatch)
 			pr.Patch("/plays/{id}", s.handleUpdatePlay)
 			pr.Delete("/plays/{id}", s.handleDeletePlay)
 			// scrobbling
@@ -396,6 +397,7 @@ func (s *Server) routes() {
 			pr.Post("/dj/say", s.handleDJSay)
 			pr.Get("/dj/clips/{id}", s.handleDJClip)
 			pr.Post("/listens", s.handleListen)
+			pr.Post("/listens/batch", s.handleListensBatch)
 			pr.Get("/taste/profile", s.handleTasteProfile)
 			pr.Get("/taste/feedback", s.handleListTasteFeedback)
 			pr.Put("/taste/feedback", s.handleSetTasteFeedback)
