@@ -718,3 +718,54 @@ func TestArtistDetailLibraryAlbumsSearchError(t *testing.T) {
 		t.Fatalf("LibraryAlbums: want empty on search error, got %d entries", len(det.LibraryAlbums))
 	}
 }
+
+// brokenDisco finds the album and artist, then fails to say more about them.
+type brokenDisco struct{ fakeDisco }
+
+func (brokenDisco) GetAlbum(context.Context, string) (core.ExternalAlbum, error) {
+	return core.ExternalAlbum{}, errors.New("deezer is down")
+}
+func (brokenDisco) GetArtistDiscography(context.Context, string) ([]core.ExternalAlbum, error) {
+	return nil, errors.New("deezer is down")
+}
+
+type brokenMatcher struct{ fakeMatcher }
+
+func (brokenMatcher) Match(context.Context, core.ExternalResult) (core.MatchResult, error) {
+	return core.MatchResult{}, errors.New("no match today")
+}
+
+// The library's own pages work without the online source.
+func TestLibraryPagesSurviveAFailedLookup(t *testing.T) {
+	found := fakeDisco{
+		artists:     []core.ExternalResult{{Source: "spotify", ExternalID: "art1", Title: "Radiohead", Type: core.EntityArtist}},
+		albumSearch: []core.ExternalResult{{Source: "spotify", ExternalID: "AL", Title: "Kid A", Artist: "Radiohead", Type: core.EntityAlbum}},
+		albums:      map[string]core.ExternalAlbum{"AL": {Source: "spotify", ExternalID: "AL", Tracks: []core.ExternalResult{{Title: "Kid A"}}}},
+	}
+	ctx := context.Background()
+	version := func(context.Context) (int64, error) { return 1, nil }
+	for name, svc := range map[string]*Service{
+		"lookup fails": NewService(brokenDisco{found}, fakeMatcher{}, fakeLibrary{}, newMemCache(), func() int64 { return 1 }, version),
+		"match fails":  NewService(found, brokenMatcher{}, fakeLibrary{}, newMemCache(), func() int64 { return 1 }, version),
+	} {
+		det, err := svc.AlbumDetail(ctx, "library", "libAlbum1")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if det.Source != "library" || det.OwnedCount != 3 || len(det.Tracks) != 3 || det.Tracks[0].LibraryTrack == nil {
+			t.Errorf("%s: %+v, want the library album", name, det)
+		}
+	}
+	svc := NewService(brokenDisco{found}, fakeMatcher{}, fakeLibrary{searchAlbums: []core.Album{{ID: "libAlbum1", Name: "Kid A", Artist: "Radiohead", ArtistID: "libArtist1"}}}, newMemCache(), func() int64 { return 1 }, version)
+	art, err := svc.ArtistDetail(ctx, "library", "libArtist1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if art.Name != "Radiohead" || art.Resolved || len(art.LibraryAlbums) != 1 {
+		t.Errorf("artist = %+v, want what the library has", art)
+	}
+	// A page of the source itself still says that it failed.
+	if _, err := svc.AlbumDetail(ctx, "spotify", "AL"); err == nil {
+		t.Error("spotify album: no error")
+	}
+}
