@@ -273,7 +273,7 @@ export function DownloadAction({ result, onPlay }: Props) {
 
     return (
       <span className="relative inline-flex items-center gap-2">
-        <Icon name="warn" className="text-xs text-text-muted" />
+        <Icon name="warn" className="hidden text-xs text-text-muted sm:block" />
 
         {/* Direct Retry button — single click retries immediately */}
         <button
@@ -288,7 +288,7 @@ export function DownloadAction({ result, onPlay }: Props) {
           className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 text-xs font-bold text-text-primary transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:opacity-80"
         >
           <Icon name="retry" className="text-xs" />
-          Retry
+          <span className="sr-only sm:not-sr-only">Retry</span>
         </button>
 
         {/* "Download from a link" secondary affordance */}
@@ -302,7 +302,7 @@ export function DownloadAction({ result, onPlay }: Props) {
           className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 text-xs text-text-muted transition-colors hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:opacity-80"
         >
           <Icon name="dl" className="text-xs" />
-          Link
+          <span className="sr-only sm:not-sr-only">Link</span>
         </button>
 
         {/* Stable centered modal — does NOT close on scroll */}
