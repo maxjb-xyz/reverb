@@ -473,7 +473,9 @@ func (s *Service) record(ctx context.Context, q *db.Queries, artistID string, re
 	}
 	today, cutoff := at.UTC().Format(time.DateOnly), cut.UTC().Format(time.DateOnly)
 
+	both := listsBoth(rels) // no artist id on these yet
 	for _, r := range rels {
+		apart := both[releaseTitle{"", r.Source, r.TitleKey}]
 		r.ArtistID, r.FirstSeenAt = artistID, at.Unix()
 		own := -1
 		knownElsewhere := false
@@ -481,7 +483,7 @@ func (s *Service) record(ctx context.Context, q *db.Queries, artistID string, re
 			switch {
 			case o.Source == r.Source && o.Kind == r.Kind && o.TitleKey == r.TitleKey:
 				own = i
-			case o.State == stateSeen && sameRelease(o, r):
+			case o.State == stateSeen && sameRelease(o, r) && (o.Kind == r.Kind || !apart):
 				knownElsewhere = true
 			}
 		}
