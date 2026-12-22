@@ -86,6 +86,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		// Sockets close by themselves, but the Discord bot has no session.
+		if *b.Disabled && s.deps.Playback != nil {
+			s.deps.Playback.Disconnect(id)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -104,6 +108,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete user"})
 		}
 		return
+	}
+	if s.deps.Playback != nil {
+		s.deps.Playback.Forget(id)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -33,7 +33,10 @@ const (
 const SessionTTL = sessionTTL
 
 var (
-	ErrSessionNotFound    = errors.New("session not found")
+	ErrSessionNotFound = errors.New("session not found")
+	// ErrSessionEnded means a token no longer works: it is unknown, expired or
+	// signed out, or the account is disabled or gone.
+	ErrSessionEnded       = errors.New("session ended")
 	ErrDeviceNameRequired = errors.New("device name required")
 )
 
@@ -127,22 +130,46 @@ func (s *Service) ResolveSession(ctx context.Context, tok string) (CurrentUser, 
 // extends it. renewed is true when this call gave the session its full TTL
 // back, so a browser's cookie needs the same.
 func (s *Service) Authenticate(ctx context.Context, tok string) (cu CurrentUser, renewed bool, err error) {
-	if tok == "" {
-		return CurrentUser{}, false, errors.New("no token")
-	}
-	sess, err := s.q.GetSession(ctx, hashToken(tok))
-	if err != nil || sess.ExpiresAt < s.now().Unix() || !sess.UserID.Valid {
-		return CurrentUser{}, false, errors.New("invalid session")
-	}
-	u, err := s.q.GetUserByID(ctx, sess.UserID.String)
-	if err != nil || u.Disabled == 1 {
-		return CurrentUser{}, false, errors.New("invalid user")
-	}
-	caps, roleName, err := s.resolveCaps(ctx, u.RoleID)
+	cu, sess, err := s.lookup(ctx, tok)
 	if err != nil {
 		return CurrentUser{}, false, err
 	}
-	renewed = s.touch(ctx, u.ID, sess)
+	return cu, s.touch(ctx, cu.ID, sess), nil
+}
+
+// Check looks a session up again without counting as use. A long-lived
+// connection calls it to learn whether it may stay open, and with which
+// capabilities. ErrSessionEnded means it may not.
+func (s *Service) Check(ctx context.Context, tok string) (CurrentUser, error) {
+	cu, _, err := s.lookup(ctx, tok)
+	return cu, err
+}
+
+func (s *Service) lookup(ctx context.Context, tok string) (CurrentUser, db.Session, error) {
+	if tok == "" {
+		return CurrentUser{}, db.Session{}, ErrSessionEnded
+	}
+	sess, err := s.q.GetSession(ctx, hashToken(tok))
+	if errors.Is(err, sql.ErrNoRows) {
+		return CurrentUser{}, db.Session{}, ErrSessionEnded
+	}
+	if err != nil {
+		return CurrentUser{}, db.Session{}, err
+	}
+	if sess.ExpiresAt < s.now().Unix() || !sess.UserID.Valid {
+		return CurrentUser{}, db.Session{}, ErrSessionEnded
+	}
+	u, err := s.q.GetUserByID(ctx, sess.UserID.String)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && u.Disabled == 1) {
+		return CurrentUser{}, db.Session{}, ErrSessionEnded
+	}
+	if err != nil {
+		return CurrentUser{}, db.Session{}, err
+	}
+	caps, roleName, err := s.resolveCaps(ctx, u.RoleID)
+	if err != nil {
+		return CurrentUser{}, db.Session{}, err
+	}
 	return CurrentUser{
 		ID:        u.ID,
 		Username:  u.Username,
@@ -152,7 +179,7 @@ func (s *Service) Authenticate(ctx context.Context, tok string) (cu CurrentUser,
 		CreatedAt: u.CreatedAt,
 		Caps:      caps,
 		SessionID: sess.ID,
-	}, renewed, nil
+	}, sess, nil
 }
 
 // touch records use of a session, at most once per touchEvery, and renews it
@@ -216,7 +243,38 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID string) erro
 	if n == 0 {
 		return ErrSessionNotFound
 	}
+	s.changes.announce()
 	return nil
+}
+
+// AccessChanged returns a channel that closes the next time a session may have
+// ended or a user's capabilities may have changed. It says nothing about whose:
+// call Check to find out. Take the channel before checking, so that a change in
+// between isn't missed.
+func (s *Service) AccessChanged() <-chan struct{} { return s.changes.wait() }
+
+// accessChanges wakes every waiter at once.
+type accessChanges struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+func (c *accessChanges) wait() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ch == nil {
+		c.ch = make(chan struct{})
+	}
+	return c.ch
+}
+
+func (c *accessChanges) announce() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ch != nil {
+		close(c.ch)
+		c.ch = nil
+	}
 }
 
 // touchThrottle lets one caller per key through every touchEvery.

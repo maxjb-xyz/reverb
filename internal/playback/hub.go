@@ -416,6 +416,34 @@ func (h *Hub) saveLocked(s *session) {
 	}()
 }
 
+// Disconnect drops every device of userID, for an account that was disabled.
+func (h *Hub) Disconnect(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[userID]
+	if !ok {
+		return
+	}
+	for c := range s.conns {
+		h.dropLocked(s, c)
+	}
+}
+
+// Forget drops the devices and the state of a deleted account.
+func (h *Hub) Forget(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[userID]
+	if !ok {
+		return
+	}
+	s.state = nil // nothing left for dropLocked to save
+	for c := range s.conns {
+		h.dropLocked(s, c)
+	}
+	delete(h.sessions, userID)
+}
+
 // Flush starts saving every changed state. Sessions stay in memory (they are
 // small, one per account) so a reconnect never reads a state still being
 // written.

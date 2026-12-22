@@ -213,6 +213,8 @@ type Server struct {
 	djLineLimiter *rateLimiter
 	// signer makes and checks signed media links.
 	signer *mediaSigner
+	// wsRecheckEvery is how often an open WebSocket's session is checked.
+	wsRecheckEvery time.Duration
 
 	// live holds the currently active services. Handlers read them through the
 	// getters under the RLock; reload swaps them under the write lock so adapter
@@ -237,6 +239,7 @@ func NewServer(deps Deps) *Server {
 	s.authLimiter = newRateLimiter(10, time.Minute, nil)
 	s.djSayLimiter = newRateLimiter(djSayPerMinute, time.Minute, nil)
 	s.djLineLimiter = newRateLimiter(djLinePerMinute, time.Minute, nil)
+	s.wsRecheckEvery = wsRecheckEvery
 	s.signer = &mediaSigner{store: deps.Adapters, now: time.Now}
 	s.live.library = deps.Library
 	s.live.search = deps.SearchAggregator

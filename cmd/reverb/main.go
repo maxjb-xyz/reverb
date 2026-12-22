@@ -319,7 +319,7 @@ func main() {
 	playbackHub := playback.NewHub(playback.NewSettingsStore(
 		func(ctx context.Context, key string) (string, error) { return st.Q().GetSetting(ctx, key) },
 		func(ctx context.Context, key, value string) error {
-			return st.Q().UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: value})
+			return st.Q().SavePlaybackState(ctx, db.SavePlaybackStateParams{Key: key, Value: value})
 		},
 	), time.Now, nil)
 	go playbackHub.Run(ctx, 15*time.Second)

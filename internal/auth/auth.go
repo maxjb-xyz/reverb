@@ -51,6 +51,8 @@ func VerifyPassword(hash, pw string) bool {
 
 // Querier is the persistence slice the auth service needs. *db.Queries satisfies it.
 type Querier interface {
+	// InTx runs fn in one transaction.
+	InTx(ctx context.Context, fn func(*db.Queries) error) error
 	// settings (legacy admin migration + registration policy)
 	GetSetting(ctx context.Context, key string) (string, error)
 	UpsertSetting(ctx context.Context, arg db.UpsertSettingParams) error
@@ -73,7 +75,6 @@ type Querier interface {
 	ListUsers(ctx context.Context) ([]db.User, error)
 	UpdateUserRole(ctx context.Context, arg db.UpdateUserRoleParams) error
 	SetUserDisabled(ctx context.Context, arg db.SetUserDisabledParams) error
-	DeleteUser(ctx context.Context, id string) error
 	TouchUserLastSeen(ctx context.Context, id string) error
 	SetUserPassword(ctx context.Context, arg db.SetUserPasswordParams) error
 	SetUsername(ctx context.Context, arg db.SetUsernameParams) error
@@ -98,6 +99,7 @@ type Service struct {
 	q       Querier
 	now     func() time.Time
 	touched touchThrottle
+	changes accessChanges
 }
 
 func NewService(q Querier, now func() time.Time) *Service {
@@ -223,6 +225,7 @@ func (s *Service) resolveCaps(ctx context.Context, roleID string) (map[string]bo
 }
 
 func (s *Service) Logout(ctx context.Context, tok string) error {
+	defer s.changes.announce()
 	return s.q.DeleteSession(ctx, hashToken(tok))
 }
 
@@ -264,6 +267,7 @@ func (s *Service) ChangeOwnUsername(ctx context.Context, userID, username string
 
 // LogoutAll deletes all sessions for userID except the one identified by exceptToken.
 func (s *Service) LogoutAll(ctx context.Context, userID, exceptToken string) error {
+	defer s.changes.announce()
 	return s.q.DeleteSessionsForUserExcept(ctx, db.DeleteSessionsForUserExceptParams{
 		UserID:    sql.NullString{String: userID, Valid: true},
 		TokenHash: hashToken(exceptToken),
@@ -469,10 +473,12 @@ func (s *Service) UpdateUserRole(ctx context.Context, id, roleID string) error {
 			return ErrLastAdmin
 		}
 	}
+	defer s.changes.announce()
 	return s.q.UpdateUserRole(ctx, db.UpdateUserRoleParams{RoleID: roleID, ID: id})
 }
 
-// SetUserDisabled enables or disables a user account. Returns ErrOwnerProtected
+// SetUserDisabled enables or disables a user account. Disabling also ends every
+// session, so enabling the account again doesn't revive them. Returns ErrOwnerProtected
 // if the target is the owner, and ErrLastAdmin if disabling would leave no
 // enabled administrator.
 func (s *Service) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
@@ -492,14 +498,20 @@ func (s *Service) SetUserDisabled(ctx context.Context, id string, disabled bool)
 			return ErrLastAdmin
 		}
 	}
-	v := int64(0)
-	if disabled {
-		v = 1
+	if !disabled {
+		return s.q.SetUserDisabled(ctx, db.SetUserDisabledParams{Disabled: 0, ID: id})
 	}
-	return s.q.SetUserDisabled(ctx, db.SetUserDisabledParams{Disabled: v, ID: id})
+	defer s.changes.announce()
+	return s.q.InTx(ctx, func(q *db.Queries) error {
+		if err := q.SetUserDisabled(ctx, db.SetUserDisabledParams{Disabled: 1, ID: id}); err != nil {
+			return err
+		}
+		return q.DeleteSessionsForUser(ctx, sql.NullString{String: id, Valid: true})
+	})
 }
 
-// AdminSetPassword resets a user's password without requiring the current one.
+// AdminSetPassword resets a user's password without requiring the current one,
+// and signs the user out everywhere.
 func (s *Service) AdminSetPassword(ctx context.Context, id, password string) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
@@ -508,11 +520,21 @@ func (s *Service) AdminSetPassword(ctx context.Context, id, password string) err
 	if err != nil {
 		return err
 	}
-	return s.q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: id})
+	defer s.changes.announce()
+	return s.q.InTx(ctx, func(q *db.Queries) error {
+		if err := q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: id}); err != nil {
+			return err
+		}
+		return q.DeleteSessionsForUser(ctx, sql.NullString{String: id, Valid: true})
+	})
 }
 
-// DeleteUser removes a user. Returns ErrOwnerProtected if the target is the
-// owner, and ErrLastAdmin if deletion would leave no enabled administrator.
+// DeleteUser removes a user and everything kept about them: sessions, requests,
+// history, taste, mixes, Discover picks, notifications and linked accounts.
+// Their playlists move to the server owner. Downloads, invites and decisions
+// stay on record without a name, but invites nobody has used yet are withdrawn.
+// It all happens, or none of it does. Returns ErrOwnerProtected if the target is
+// the owner, and ErrLastAdmin if deletion would leave no enabled administrator.
 func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	u, err := s.q.GetUserByID(ctx, id)
 	if err != nil {
@@ -528,7 +550,46 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	if _, isAdmin := admins[id]; isAdmin && len(admins) == 1 {
 		return ErrLastAdmin
 	}
-	return s.q.DeleteUser(ctx, id)
+	defer s.changes.announce()
+	return s.q.InTx(ctx, func(q *db.Queries) error { return deleteUser(ctx, q, id) })
+}
+
+func deleteUser(ctx context.Context, q *db.Queries, id string) error {
+	ref := sql.NullString{String: id, Valid: true}
+	for _, step := range []func(context.Context, sql.NullString) error{
+		q.DeleteSessionsForUser,
+		q.ClearRequestDecider,
+		q.ClearDownloadInitiator,
+		q.DeleteUnusedInvitesByUser,
+		q.ClearInviteCreator,
+		q.ClearInviteUser,
+		q.MovePlaylistsToServerOwner,
+	} {
+		if err := step(ctx, ref); err != nil {
+			return err
+		}
+	}
+	for _, step := range []func(context.Context, string) error{
+		q.DeleteNotificationsAboutUserRequests, // before the requests go
+		q.DeleteRequestsByUser,
+		q.DeleteNotificationsForUser,
+		q.DeletePlaysForUser,
+		q.DeleteListenEventsForUser,
+		q.DeleteTasteSignalsForUser,
+		q.DeleteTasteFeedbackForUser,
+		q.DeleteScrobbleQueueForUser,
+		q.DeleteScrobbleLinksForUser,
+		q.DeleteMixesForUser,
+		q.DeleteDiscoverItemsForUser,
+		q.DeleteDiscoverPrefsForUser,
+		q.DeleteSettingsForUser,
+		q.DeleteUser,
+	} {
+		if err := step(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RoleView is the admin-safe projection of a role row.
@@ -653,6 +714,7 @@ func (s *Service) UpdateRole(ctx context.Context, id, name string, caps []string
 		}
 	}
 	b, _ := json.Marshal(caps)
+	defer s.changes.announce()
 	return s.q.UpdateRole(ctx, db.UpdateRoleParams{Name: name, Capabilities: string(b), ID: id})
 }
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -66,13 +67,15 @@ type wsEnvelope struct {
 // each event as a JSON frame. It is a DISTINCT transport from the SSE search
 // stream. Auth is enforced by requireAuth (this route is in the protected group),
 // so the handshake only succeeds with a valid session cookie/bearer. It returns
-// (unsubscribing + closing) when the client disconnects or ctx is done.
+// (unsubscribing + closing) when the client disconnects or ctx is done, and
+// closes with 1008 once the session no longer works.
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Events == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "events unavailable"})
 		return
 	}
 	cu, _ := currentUser(r)
+	tok := s.tokenFromRequest(r)
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// Same-origin only by default; the SPA is served from the same host.
 		InsecureSkipVerify: s.deps.Dev, // dev: allow the Vite origin
@@ -148,10 +151,42 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return wsjson.Write(writeCtx, c, v) == nil
 	}
 
+	// The handshake proved who this is once. Look again whenever access may have
+	// changed, and now and then for what nobody announces (a session running
+	// out). The first look covers a change made during the handshake.
+	recheck := time.NewTicker(s.wsRecheckEvery)
+	defer recheck.Stop()
+	changed := s.deps.Auth.AccessChanged()
+	stillAllowed := func() bool {
+		now, err := s.deps.Auth.Check(readCtx, tok)
+		switch {
+		case errors.Is(err, auth.ErrSessionEnded):
+			c.Close(websocket.StatusPolicyViolation, "session ended")
+			return false
+		case err != nil:
+			c.Close(websocket.StatusTryAgainLater, "could not check session")
+			return false
+		}
+		cu = now
+		return true
+	}
+	if !stillAllowed() {
+		return
+	}
+
 	for {
 		select {
 		case <-readCtx.Done():
 			return
+		case <-changed:
+			changed = s.deps.Auth.AccessChanged()
+			if !stillAllowed() {
+				return
+			}
+		case <-recheck.C:
+			if !stillAllowed() {
+				return
+			}
 		case ev := <-merged:
 			if !wsShouldForward(cu, ev) {
 				continue
@@ -194,3 +229,6 @@ type wsInbound struct {
 // wsReadLimit caps one client frame. A playback state carries the queue (up
 // to playback.MaxQueue tracks of a few hundred bytes each).
 const wsReadLimit = 1 << 20
+
+// wsRecheckEvery is how often an open socket's session is looked up again.
+const wsRecheckEvery = 30 * time.Second

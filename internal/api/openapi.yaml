@@ -125,6 +125,55 @@ paths:
     get:
       summary: Current session check
       responses: { "200": { description: authenticated }, "401": { description: unauthorized } }
+  /users/{id}:
+    patch:
+      summary: >
+        Change a user's role, or disable or enable them. Disabling ends every
+        session of theirs, and enabling doesn't bring them back. Needs
+        can_manage_users.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                roleId: { type: string }
+                disabled: { type: boolean }
+      responses:
+        "200": { description: '{"ok":true}' }
+        "400": { description: bad body or unknown role }
+        "403": { description: missing capability }
+        "404": { description: no such user }
+        "409": { description: "the server owner is protected, or it would leave no administrator" }
+    delete:
+      summary: Delete a user. Needs can_manage_users.
+      description: >
+        Removes their sessions, requests, plays, listens, taste, mixes, Discover
+        picks, notifications, scrobble and Discord links, saved playback state and
+        unused invites. Their playlists move to the server owner. Past downloads,
+        used invites and decided requests stay, without their name. All of it
+        happens, or none of it.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: '{"ok":true}' }
+        "403": { description: missing capability }
+        "404": { description: no such user }
+        "409": { description: "the server owner is protected, or it would leave no administrator" }
+  /users/{id}/password:
+    post:
+      summary: Set a user's password and end all of their sessions. Needs can_manage_users.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { password: { type: string } }, required: [password] }
+      responses:
+        "200": { description: '{"ok":true}' }
+        "400": { description: missing or too weak a password }
+        "403": { description: missing capability }
   /account/profile:
     patch:
       summary: Change the current user's username
@@ -925,6 +974,10 @@ paths:
         is the EventBus topic (download.queued, download.progress,
         download.complete, download.failed, library.updated). Used by the client
         to flip a result to in-library, drive progress rings, and resync.
+        The server closes the socket with code 1008 when its session ends (signed
+        out, expired, password reset, account disabled or deleted). Don't
+        reconnect with the same token then. Role changes apply without a
+        reconnect.
 
         The same socket carries the account's listening session (one per
         account, Spotify Connect style). A client joins as a device by sending

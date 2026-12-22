@@ -28,3 +28,6 @@ UPDATE sessions SET last_seen = ?, expires_at = ? WHERE id = ?;
 
 -- name: DeleteSessionForUser :execrows
 DELETE FROM sessions WHERE id = ? AND user_id = ?;
+
+-- name: DeleteSessionsForUser :exec
+DELETE FROM sessions WHERE user_id = ?;
