@@ -38,6 +38,24 @@ func (q *Queries) CountLibraryIndex(ctx context.Context) (CountLibraryIndexRow, 
 	return i, err
 }
 
+const deleteAllBrowseGenres = `-- name: DeleteAllBrowseGenres :exec
+DELETE FROM library_genres
+`
+
+func (q *Queries) DeleteAllBrowseGenres(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllBrowseGenres)
+	return err
+}
+
+const deleteAllGenreAlbums = `-- name: DeleteAllGenreAlbums :exec
+DELETE FROM library_album_genres
+`
+
+func (q *Queries) DeleteAllGenreAlbums(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllGenreAlbums)
+	return err
+}
+
 const deleteAllLibraryAlbums = `-- name: DeleteAllLibraryAlbums :exec
 DELETE FROM library_albums
 `
@@ -76,6 +94,20 @@ type DeleteArtistSimilarParams struct {
 
 func (q *Queries) DeleteArtistSimilar(ctx context.Context, arg DeleteArtistSimilarParams) error {
 	_, err := q.db.ExecContext(ctx, deleteArtistSimilar, arg.ArtistKey, arg.Source)
+	return err
+}
+
+const deleteGenreAlbum = `-- name: DeleteGenreAlbum :exec
+DELETE FROM library_album_genres WHERE genre_key = ? AND album_id = ?
+`
+
+type DeleteGenreAlbumParams struct {
+	GenreKey string `json:"genre_key"`
+	AlbumID  string `json:"album_id"`
+}
+
+func (q *Queries) DeleteGenreAlbum(ctx context.Context, arg DeleteGenreAlbumParams) error {
+	_, err := q.db.ExecContext(ctx, deleteGenreAlbum, arg.GenreKey, arg.AlbumID)
 	return err
 }
 
@@ -165,6 +197,26 @@ func (q *Queries) GetArtistExternal(ctx context.Context, arg GetArtistExternalPa
 	return i, err
 }
 
+const getLibraryArtist = `-- name: GetLibraryArtist :one
+SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed FROM library_artists WHERE artist_id = ?
+`
+
+func (q *Queries) GetLibraryArtist(ctx context.Context, artistID string) (LibraryArtist, error) {
+	row := q.db.QueryRowContext(ctx, getLibraryArtist, artistID)
+	var i LibraryArtist
+	err := row.Scan(
+		&i.DocID,
+		&i.ArtistID,
+		&i.Name,
+		&i.CoverArtID,
+		&i.AlbumCount,
+		&i.SearchKey,
+		&i.SortKey,
+		&i.Listed,
+	)
+	return i, err
+}
+
 const getLibraryIndexState = `-- name: GetLibraryIndexState :one
 SELECT id, backend, generation, seq, pruned_seq, complete, doc_version FROM library_index_state WHERE id = 1
 `
@@ -185,7 +237,7 @@ func (q *Queries) GetLibraryIndexState(ctx context.Context) (LibraryIndexState, 
 }
 
 const getLibraryTrack = `-- name: GetLibraryTrack :one
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE library_track_id = ?
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE library_track_id = ?
 `
 
 func (q *Queries) GetLibraryTrack(ctx context.Context, libraryTrackID string) (LibraryTrack, error) {
@@ -220,6 +272,8 @@ func (q *Queries) GetLibraryTrack(ctx context.Context, libraryTrackID string) (L
 		&i.SearchKey,
 		&i.DocID,
 		&i.ChangedSeq,
+		&i.SortKey,
+		&i.ArtistSort,
 	)
 	return i, err
 }
@@ -254,6 +308,29 @@ func (q *Queries) InsertArtistSimilar(ctx context.Context, arg InsertArtistSimil
 	return err
 }
 
+const insertBrowseGenre = `-- name: InsertBrowseGenre :exec
+INSERT INTO library_genres (genre_key, label, tracks, albums, cover_art_id) VALUES (?,?,?,?,?)
+`
+
+type InsertBrowseGenreParams struct {
+	GenreKey   string `json:"genre_key"`
+	Label      string `json:"label"`
+	Tracks     int64  `json:"tracks"`
+	Albums     int64  `json:"albums"`
+	CoverArtID string `json:"cover_art_id"`
+}
+
+func (q *Queries) InsertBrowseGenre(ctx context.Context, arg InsertBrowseGenreParams) error {
+	_, err := q.db.ExecContext(ctx, insertBrowseGenre,
+		arg.GenreKey,
+		arg.Label,
+		arg.Tracks,
+		arg.Albums,
+		arg.CoverArtID,
+	)
+	return err
+}
+
 const insertLibraryTrackGenre = `-- name: InsertLibraryTrackGenre :exec
 INSERT OR IGNORE INTO library_track_genres (library_track_id, genre_key) VALUES (?, ?)
 `
@@ -266,6 +343,47 @@ type InsertLibraryTrackGenreParams struct {
 func (q *Queries) InsertLibraryTrackGenre(ctx context.Context, arg InsertLibraryTrackGenreParams) error {
 	_, err := q.db.ExecContext(ctx, insertLibraryTrackGenre, arg.LibraryTrackID, arg.GenreKey)
 	return err
+}
+
+const listAlbumDecades = `-- name: ListAlbumDecades :many
+SELECT CAST(year / 10 * 10 AS INTEGER) AS decade, COUNT(*) AS albums, MAX(added_at) AS newest, cover_art_id
+FROM library_albums WHERE year > 0 GROUP BY decade ORDER BY decade DESC
+`
+
+type ListAlbumDecadesRow struct {
+	Decade     int64       `json:"decade"`
+	Albums     int64       `json:"albums"`
+	Newest     interface{} `json:"newest"`
+	CoverArtID string      `json:"cover_art_id"`
+}
+
+// cover_art_id comes from the row MAX picks: the decade's newest arrival.
+func (q *Queries) ListAlbumDecades(ctx context.Context) ([]ListAlbumDecadesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAlbumDecades)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAlbumDecadesRow
+	for rows.Next() {
+		var i ListAlbumDecadesRow
+		if err := rows.Scan(
+			&i.Decade,
+			&i.Albums,
+			&i.Newest,
+			&i.CoverArtID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listArtistsNeedingSimilar = `-- name: ListArtistsNeedingSimilar :many
@@ -315,8 +433,41 @@ func (q *Queries) ListArtistsNeedingSimilar(ctx context.Context, arg ListArtists
 	return items, nil
 }
 
+const listBrowseGenres = `-- name: ListBrowseGenres :many
+SELECT genre_key, label, tracks, albums, cover_art_id FROM library_genres ORDER BY tracks DESC, genre_key
+`
+
+func (q *Queries) ListBrowseGenres(ctx context.Context) ([]LibraryGenre, error) {
+	rows, err := q.db.QueryContext(ctx, listBrowseGenres)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LibraryGenre
+	for rows.Next() {
+		var i LibraryGenre
+		if err := rows.Scan(
+			&i.GenreKey,
+			&i.Label,
+			&i.Tracks,
+			&i.Albums,
+			&i.CoverArtID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChangedLibraryTracks = `-- name: ListChangedLibraryTracks :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE changed_seq > ? ORDER BY changed_seq LIMIT ?
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE changed_seq > ? ORDER BY changed_seq LIMIT ?
 `
 
 type ListChangedLibraryTracksParams struct {
@@ -363,7 +514,36 @@ func (q *Queries) ListChangedLibraryTracks(ctx context.Context, arg ListChangedL
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGenreAlbums = `-- name: ListGenreAlbums :many
+SELECT genre_key, album_id, tracks FROM library_album_genres
+`
+
+func (q *Queries) ListGenreAlbums(ctx context.Context) ([]LibraryAlbumGenre, error) {
+	rows, err := q.db.QueryContext(ctx, listGenreAlbums)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LibraryAlbumGenre
+	for rows.Next() {
+		var i LibraryAlbumGenre
+		if err := rows.Scan(&i.GenreKey, &i.AlbumID, &i.Tracks); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -467,7 +647,7 @@ func (q *Queries) ListLibraryAlbumDocsByKey(ctx context.Context, arg ListLibrary
 }
 
 const listLibraryAlbums = `-- name: ListLibraryAlbums :many
-SELECT doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key FROM library_albums
+SELECT doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key, sort_key, artist_sort, added_at FROM library_albums
 `
 
 func (q *Queries) ListLibraryAlbums(ctx context.Context) ([]LibraryAlbum, error) {
@@ -490,6 +670,9 @@ func (q *Queries) ListLibraryAlbums(ctx context.Context) ([]LibraryAlbum, error)
 			&i.SongCount,
 			&i.DurationMs,
 			&i.SearchKey,
+			&i.SortKey,
+			&i.ArtistSort,
+			&i.AddedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -505,7 +688,7 @@ func (q *Queries) ListLibraryAlbums(ctx context.Context) ([]LibraryAlbum, error)
 }
 
 const listLibraryAlbumsByDocs = `-- name: ListLibraryAlbumsByDocs :many
-SELECT doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key FROM library_albums WHERE doc_id IN (/*SLICE:docs*/?)
+SELECT doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key, sort_key, artist_sort, added_at FROM library_albums WHERE doc_id IN (/*SLICE:docs*/?)
 `
 
 func (q *Queries) ListLibraryAlbumsByDocs(ctx context.Context, docs []int64) ([]LibraryAlbum, error) {
@@ -538,6 +721,50 @@ func (q *Queries) ListLibraryAlbumsByDocs(ctx context.Context, docs []int64) ([]
 			&i.SongCount,
 			&i.DurationMs,
 			&i.SearchKey,
+			&i.SortKey,
+			&i.ArtistSort,
+			&i.AddedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLibraryAlbumsByName = `-- name: ListLibraryAlbumsByName :many
+SELECT doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key, sort_key, artist_sort, added_at FROM library_albums WHERE search_key = ? ORDER BY album_id LIMIT 20
+`
+
+func (q *Queries) ListLibraryAlbumsByName(ctx context.Context, searchKey string) ([]LibraryAlbum, error) {
+	rows, err := q.db.QueryContext(ctx, listLibraryAlbumsByName, searchKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LibraryAlbum
+	for rows.Next() {
+		var i LibraryAlbum
+		if err := rows.Scan(
+			&i.DocID,
+			&i.AlbumID,
+			&i.Name,
+			&i.Artist,
+			&i.ArtistID,
+			&i.CoverArtID,
+			&i.Year,
+			&i.SongCount,
+			&i.DurationMs,
+			&i.SearchKey,
+			&i.SortKey,
+			&i.ArtistSort,
+			&i.AddedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -623,7 +850,7 @@ func (q *Queries) ListLibraryArtistKeys(ctx context.Context) ([]ListLibraryArtis
 }
 
 const listLibraryArtists = `-- name: ListLibraryArtists :many
-SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key FROM library_artists
+SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed FROM library_artists
 `
 
 func (q *Queries) ListLibraryArtists(ctx context.Context) ([]LibraryArtist, error) {
@@ -642,6 +869,8 @@ func (q *Queries) ListLibraryArtists(ctx context.Context) ([]LibraryArtist, erro
 			&i.CoverArtID,
 			&i.AlbumCount,
 			&i.SearchKey,
+			&i.SortKey,
+			&i.Listed,
 		); err != nil {
 			return nil, err
 		}
@@ -657,7 +886,7 @@ func (q *Queries) ListLibraryArtists(ctx context.Context) ([]LibraryArtist, erro
 }
 
 const listLibraryArtistsByDocs = `-- name: ListLibraryArtistsByDocs :many
-SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key FROM library_artists WHERE doc_id IN (/*SLICE:docs*/?)
+SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed FROM library_artists WHERE doc_id IN (/*SLICE:docs*/?)
 `
 
 func (q *Queries) ListLibraryArtistsByDocs(ctx context.Context, docs []int64) ([]LibraryArtist, error) {
@@ -686,6 +915,44 @@ func (q *Queries) ListLibraryArtistsByDocs(ctx context.Context, docs []int64) ([
 			&i.CoverArtID,
 			&i.AlbumCount,
 			&i.SearchKey,
+			&i.SortKey,
+			&i.Listed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLibraryArtistsByName = `-- name: ListLibraryArtistsByName :many
+SELECT doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed FROM library_artists WHERE search_key = ? ORDER BY artist_id LIMIT 20
+`
+
+func (q *Queries) ListLibraryArtistsByName(ctx context.Context, searchKey string) ([]LibraryArtist, error) {
+	rows, err := q.db.QueryContext(ctx, listLibraryArtistsByName, searchKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LibraryArtist
+	for rows.Next() {
+		var i LibraryArtist
+		if err := rows.Scan(
+			&i.DocID,
+			&i.ArtistID,
+			&i.Name,
+			&i.CoverArtID,
+			&i.AlbumCount,
+			&i.SearchKey,
+			&i.SortKey,
+			&i.Listed,
 		); err != nil {
 			return nil, err
 		}
@@ -861,7 +1128,7 @@ func (q *Queries) ListLibraryTrackGenreKeys(ctx context.Context, libraryTrackID 
 }
 
 const listLibraryTracksByArtistKeys = `-- name: ListLibraryTracksByArtistKeys :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE artist_key IN (/*SLICE:keys*/?)
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE artist_key IN (/*SLICE:keys*/?)
 `
 
 func (q *Queries) ListLibraryTracksByArtistKeys(ctx context.Context, keys []string) ([]LibraryTrack, error) {
@@ -912,6 +1179,8 @@ func (q *Queries) ListLibraryTracksByArtistKeys(ctx context.Context, keys []stri
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -927,7 +1196,7 @@ func (q *Queries) ListLibraryTracksByArtistKeys(ctx context.Context, keys []stri
 }
 
 const listLibraryTracksByDocs = `-- name: ListLibraryTracksByDocs :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE doc_id IN (/*SLICE:docs*/?)
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE doc_id IN (/*SLICE:docs*/?)
 `
 
 func (q *Queries) ListLibraryTracksByDocs(ctx context.Context, docs []int64) ([]LibraryTrack, error) {
@@ -978,6 +1247,8 @@ func (q *Queries) ListLibraryTracksByDocs(ctx context.Context, docs []int64) ([]
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -993,7 +1264,7 @@ func (q *Queries) ListLibraryTracksByDocs(ctx context.Context, docs []int64) ([]
 }
 
 const listLibraryTracksByGenre = `-- name: ListLibraryTracksByGenre :many
-SELECT t.library_track_id, t.title, t.artist, t.artist_key, t.artist_id, t.album, t.album_id, t.cover_art_id, t.track_number, t.disc_number, t.duration_ms, t.bit_rate, t.suffix, t.content_type, t.isrc, t.year, t.genres, t.added_at, t.epoch, t.album_artist, t.album_artist_id, t.track_gain, t.track_peak, t.album_gain, t.album_peak, t.search_key, t.doc_id, t.changed_seq FROM library_tracks t
+SELECT t.library_track_id, t.title, t.artist, t.artist_key, t.artist_id, t.album, t.album_id, t.cover_art_id, t.track_number, t.disc_number, t.duration_ms, t.bit_rate, t.suffix, t.content_type, t.isrc, t.year, t.genres, t.added_at, t.epoch, t.album_artist, t.album_artist_id, t.track_gain, t.track_peak, t.album_gain, t.album_peak, t.search_key, t.doc_id, t.changed_seq, t.sort_key, t.artist_sort FROM library_tracks t
 JOIN library_track_genres g ON g.library_track_id = t.library_track_id
 WHERE g.genre_key = ?
 ORDER BY RANDOM()
@@ -1043,6 +1314,8 @@ func (q *Queries) ListLibraryTracksByGenre(ctx context.Context, arg ListLibraryT
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -1058,7 +1331,7 @@ func (q *Queries) ListLibraryTracksByGenre(ctx context.Context, arg ListLibraryT
 }
 
 const listLibraryTracksByIDs = `-- name: ListLibraryTracksByIDs :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE library_track_id IN (/*SLICE:ids*/?)
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE library_track_id IN (/*SLICE:ids*/?)
 `
 
 func (q *Queries) ListLibraryTracksByIDs(ctx context.Context, ids []string) ([]LibraryTrack, error) {
@@ -1109,6 +1382,73 @@ func (q *Queries) ListLibraryTracksByIDs(ctx context.Context, ids []string) ([]L
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLibraryTracksByTitle = `-- name: ListLibraryTracksByTitle :many
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE search_key = ? AND artist_key = ? ORDER BY library_track_id LIMIT 20
+`
+
+type ListLibraryTracksByTitleParams struct {
+	SearchKey string `json:"search_key"`
+	ArtistKey string `json:"artist_key"`
+}
+
+// Songs by one artist with this folded title: where a play in the listening
+// history points in today's library.
+func (q *Queries) ListLibraryTracksByTitle(ctx context.Context, arg ListLibraryTracksByTitleParams) ([]LibraryTrack, error) {
+	rows, err := q.db.QueryContext(ctx, listLibraryTracksByTitle, arg.SearchKey, arg.ArtistKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LibraryTrack
+	for rows.Next() {
+		var i LibraryTrack
+		if err := rows.Scan(
+			&i.LibraryTrackID,
+			&i.Title,
+			&i.Artist,
+			&i.ArtistKey,
+			&i.ArtistID,
+			&i.Album,
+			&i.AlbumID,
+			&i.CoverArtID,
+			&i.TrackNumber,
+			&i.DiscNumber,
+			&i.DurationMs,
+			&i.BitRate,
+			&i.Suffix,
+			&i.ContentType,
+			&i.Isrc,
+			&i.Year,
+			&i.Genres,
+			&i.AddedAt,
+			&i.Epoch,
+			&i.AlbumArtist,
+			&i.AlbumArtistID,
+			&i.TrackGain,
+			&i.TrackPeak,
+			&i.AlbumGain,
+			&i.AlbumPeak,
+			&i.SearchKey,
+			&i.DocID,
+			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -1124,7 +1464,7 @@ func (q *Queries) ListLibraryTracksByIDs(ctx context.Context, ids []string) ([]L
 }
 
 const listLibraryTracksByYearRange = `-- name: ListLibraryTracksByYearRange :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE year >= ? AND year <= ? ORDER BY RANDOM() LIMIT ?
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE year >= ? AND year <= ? ORDER BY RANDOM() LIMIT ?
 `
 
 type ListLibraryTracksByYearRangeParams struct {
@@ -1171,6 +1511,8 @@ func (q *Queries) ListLibraryTracksByYearRange(ctx context.Context, arg ListLibr
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -1186,7 +1528,7 @@ func (q *Queries) ListLibraryTracksByYearRange(ctx context.Context, arg ListLibr
 }
 
 const listRandomLibraryTracks = `-- name: ListRandomLibraryTracks :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks ORDER BY RANDOM() LIMIT ?
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks ORDER BY RANDOM() LIMIT ?
 `
 
 func (q *Queries) ListRandomLibraryTracks(ctx context.Context, limit int64) ([]LibraryTrack, error) {
@@ -1227,6 +1569,8 @@ func (q *Queries) ListRandomLibraryTracks(ctx context.Context, limit int64) ([]L
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -1242,7 +1586,7 @@ func (q *Queries) ListRandomLibraryTracks(ctx context.Context, limit int64) ([]L
 }
 
 const listRecentlyAddedLibraryTracks = `-- name: ListRecentlyAddedLibraryTracks :many
-SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq FROM library_tracks WHERE added_at > 0 ORDER BY added_at DESC LIMIT ?
+SELECT library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id, track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch, album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq, sort_key, artist_sort FROM library_tracks WHERE added_at > 0 ORDER BY added_at DESC LIMIT ?
 `
 
 func (q *Queries) ListRecentlyAddedLibraryTracks(ctx context.Context, limit int64) ([]LibraryTrack, error) {
@@ -1283,6 +1627,8 @@ func (q *Queries) ListRecentlyAddedLibraryTracks(ctx context.Context, limit int6
 			&i.SearchKey,
 			&i.DocID,
 			&i.ChangedSeq,
+			&i.SortKey,
+			&i.ArtistSort,
 		); err != nil {
 			return nil, err
 		}
@@ -1336,6 +1682,39 @@ func (q *Queries) ListSimilarArtists(ctx context.Context, artistKey string) ([]L
 			&i.OwnedTracks,
 			&i.LibraryArtistID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrackDecades = `-- name: ListTrackDecades :many
+SELECT CAST(year / 10 * 10 AS INTEGER) AS decade, COUNT(*) AS tracks
+FROM library_tracks WHERE year > 0 GROUP BY decade ORDER BY decade DESC
+`
+
+type ListTrackDecadesRow struct {
+	Decade int64 `json:"decade"`
+	Tracks int64 `json:"tracks"`
+}
+
+func (q *Queries) ListTrackDecades(ctx context.Context) ([]ListTrackDecadesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTrackDecades)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTrackDecadesRow
+	for rows.Next() {
+		var i ListTrackDecadesRow
+		if err := rows.Scan(&i.Decade, &i.Tracks); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1423,12 +1802,30 @@ func (q *Queries) UpsertArtistExternal(ctx context.Context, arg UpsertArtistExte
 	return err
 }
 
+const upsertGenreAlbum = `-- name: UpsertGenreAlbum :exec
+INSERT INTO library_album_genres (genre_key, album_id, tracks) VALUES (?,?,?)
+ON CONFLICT (genre_key, album_id) DO UPDATE SET tracks = excluded.tracks
+`
+
+type UpsertGenreAlbumParams struct {
+	GenreKey string `json:"genre_key"`
+	AlbumID  string `json:"album_id"`
+	Tracks   int64  `json:"tracks"`
+}
+
+func (q *Queries) UpsertGenreAlbum(ctx context.Context, arg UpsertGenreAlbumParams) error {
+	_, err := q.db.ExecContext(ctx, upsertGenreAlbum, arg.GenreKey, arg.AlbumID, arg.Tracks)
+	return err
+}
+
 const upsertLibraryAlbum = `-- name: UpsertLibraryAlbum :exec
-INSERT INTO library_albums (doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key)
-VALUES (?,?,?,?,?,?,?,?,?,?)
+INSERT INTO library_albums (doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key,
+  sort_key, artist_sort, added_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (doc_id) DO UPDATE SET
   name = excluded.name, artist = excluded.artist, artist_id = excluded.artist_id, cover_art_id = excluded.cover_art_id,
-  year = excluded.year, song_count = excluded.song_count, duration_ms = excluded.duration_ms, search_key = excluded.search_key
+  year = excluded.year, song_count = excluded.song_count, duration_ms = excluded.duration_ms, search_key = excluded.search_key,
+  sort_key = excluded.sort_key, artist_sort = excluded.artist_sort, added_at = excluded.added_at
 `
 
 type UpsertLibraryAlbumParams struct {
@@ -1442,6 +1839,9 @@ type UpsertLibraryAlbumParams struct {
 	SongCount  int64  `json:"song_count"`
 	DurationMs int64  `json:"duration_ms"`
 	SearchKey  string `json:"search_key"`
+	SortKey    string `json:"sort_key"`
+	ArtistSort string `json:"artist_sort"`
+	AddedAt    int64  `json:"added_at"`
 }
 
 func (q *Queries) UpsertLibraryAlbum(ctx context.Context, arg UpsertLibraryAlbumParams) error {
@@ -1456,15 +1856,19 @@ func (q *Queries) UpsertLibraryAlbum(ctx context.Context, arg UpsertLibraryAlbum
 		arg.SongCount,
 		arg.DurationMs,
 		arg.SearchKey,
+		arg.SortKey,
+		arg.ArtistSort,
+		arg.AddedAt,
 	)
 	return err
 }
 
 const upsertLibraryArtist = `-- name: UpsertLibraryArtist :exec
-INSERT INTO library_artists (doc_id, artist_id, name, cover_art_id, album_count, search_key)
-VALUES (?,?,?,?,?,?)
+INSERT INTO library_artists (doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed)
+VALUES (?,?,?,?,?,?,?,?)
 ON CONFLICT (doc_id) DO UPDATE SET
-  name = excluded.name, cover_art_id = excluded.cover_art_id, album_count = excluded.album_count, search_key = excluded.search_key
+  name = excluded.name, cover_art_id = excluded.cover_art_id, album_count = excluded.album_count, search_key = excluded.search_key,
+  sort_key = excluded.sort_key, listed = excluded.listed
 `
 
 type UpsertLibraryArtistParams struct {
@@ -1474,6 +1878,8 @@ type UpsertLibraryArtistParams struct {
 	CoverArtID string `json:"cover_art_id"`
 	AlbumCount int64  `json:"album_count"`
 	SearchKey  string `json:"search_key"`
+	SortKey    string `json:"sort_key"`
+	Listed     int64  `json:"listed"`
 }
 
 func (q *Queries) UpsertLibraryArtist(ctx context.Context, arg UpsertLibraryArtistParams) error {
@@ -1484,6 +1890,8 @@ func (q *Queries) UpsertLibraryArtist(ctx context.Context, arg UpsertLibraryArti
 		arg.CoverArtID,
 		arg.AlbumCount,
 		arg.SearchKey,
+		arg.SortKey,
+		arg.Listed,
 	)
 	return err
 }
@@ -1507,8 +1915,9 @@ func (q *Queries) UpsertLibraryTombstone(ctx context.Context, arg UpsertLibraryT
 const upsertLibraryTrack = `-- name: UpsertLibraryTrack :exec
 INSERT INTO library_tracks (library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id,
   track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch,
-  album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq,
+  sort_key, artist_sort)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (library_track_id) DO UPDATE SET
   title = excluded.title, artist = excluded.artist, artist_key = excluded.artist_key, artist_id = excluded.artist_id,
   album = excluded.album, album_id = excluded.album_id, cover_art_id = excluded.cover_art_id,
@@ -1518,7 +1927,8 @@ ON CONFLICT (library_track_id) DO UPDATE SET
   album_artist = excluded.album_artist, album_artist_id = excluded.album_artist_id,
   track_gain = excluded.track_gain, track_peak = excluded.track_peak,
   album_gain = excluded.album_gain, album_peak = excluded.album_peak,
-  search_key = excluded.search_key, doc_id = excluded.doc_id, changed_seq = excluded.changed_seq
+  search_key = excluded.search_key, doc_id = excluded.doc_id, changed_seq = excluded.changed_seq,
+  sort_key = excluded.sort_key, artist_sort = excluded.artist_sort
 `
 
 type UpsertLibraryTrackParams struct {
@@ -1550,6 +1960,8 @@ type UpsertLibraryTrackParams struct {
 	SearchKey      string          `json:"search_key"`
 	DocID          int64           `json:"doc_id"`
 	ChangedSeq     int64           `json:"changed_seq"`
+	SortKey        string          `json:"sort_key"`
+	ArtistSort     string          `json:"artist_sort"`
 }
 
 func (q *Queries) UpsertLibraryTrack(ctx context.Context, arg UpsertLibraryTrackParams) error {
@@ -1582,6 +1994,8 @@ func (q *Queries) UpsertLibraryTrack(ctx context.Context, arg UpsertLibraryTrack
 		arg.SearchKey,
 		arg.DocID,
 		arg.ChangedSeq,
+		arg.SortKey,
+		arg.ArtistSort,
 	)
 	return err
 }

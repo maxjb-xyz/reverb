@@ -177,6 +177,15 @@ type LibraryAlbum struct {
 	SongCount  int64  `json:"song_count"`
 	DurationMs int64  `json:"duration_ms"`
 	SearchKey  string `json:"search_key"`
+	SortKey    string `json:"sort_key"`
+	ArtistSort string `json:"artist_sort"`
+	AddedAt    int64  `json:"added_at"`
+}
+
+type LibraryAlbumGenre struct {
+	GenreKey string `json:"genre_key"`
+	AlbumID  string `json:"album_id"`
+	Tracks   int64  `json:"tracks"`
 }
 
 type LibraryAlbumsFt struct {
@@ -191,10 +200,20 @@ type LibraryArtist struct {
 	CoverArtID string `json:"cover_art_id"`
 	AlbumCount int64  `json:"album_count"`
 	SearchKey  string `json:"search_key"`
+	SortKey    string `json:"sort_key"`
+	Listed     int64  `json:"listed"`
 }
 
 type LibraryArtistsFt struct {
 	Name string `json:"name"`
+}
+
+type LibraryGenre struct {
+	GenreKey   string `json:"genre_key"`
+	Label      string `json:"label"`
+	Tracks     int64  `json:"tracks"`
+	Albums     int64  `json:"albums"`
+	CoverArtID string `json:"cover_art_id"`
 }
 
 type LibraryIndexState struct {
@@ -242,6 +261,8 @@ type LibraryTrack struct {
 	SearchKey      string          `json:"search_key"`
 	DocID          int64           `json:"doc_id"`
 	ChangedSeq     int64           `json:"changed_seq"`
+	SortKey        string          `json:"sort_key"`
+	ArtistSort     string          `json:"artist_sort"`
 }
 
 type LibraryTrackGenre struct {

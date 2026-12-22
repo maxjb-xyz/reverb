@@ -1,6 +1,7 @@
 package libindex
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -48,15 +49,24 @@ type build struct {
 	rewrite bool
 	nextDoc int64
 	written int
+	// changed: what browsing shows is different from before this rebuild.
+	changed bool
 
 	seen    map[string]struct{}
 	albums  map[string]*albumDraft
 	artists map[string]*artistDraft
+	genres  map[string]*genreDraft
 }
 
 type albumDraft struct {
 	row   db.LibraryAlbum
 	mixed bool // no album artist given, and the tracks disagree
+}
+
+type genreDraft struct {
+	labels map[string]int // the ways it is written, and how often
+	tracks int64
+	albums map[string]int64 // album id to its tracks in this genre
 }
 
 type artistDraft struct {
@@ -112,6 +122,9 @@ func (s *Service) rebuild(ctx context.Context) error {
 	s.lastAt = s.now().Unix()
 	s.staleHave = max(s.staleHave, want)
 	s.mu.Unlock()
+	if s.opt.OnChange != nil && (b.changed || b.written > 0 || len(missing) > 0) {
+		s.opt.OnChange()
+	}
 	log.Printf("libindex: indexed %d library tracks (%d written, %d removed)", len(b.seen), b.written, len(missing))
 	return nil
 }
@@ -128,6 +141,7 @@ func (s *Service) newBuild(ctx context.Context, lib library.LibraryAdapter, back
 	b := &build{
 		s: s, lib: lib, state: st, epoch: s.now().UnixNano(), rewrite: st.DocVersion != docVersion, nextDoc: maxDoc + 1,
 		seen: map[string]struct{}{}, albums: map[string]*albumDraft{}, artists: map[string]*artistDraft{},
+		genres: map[string]*genreDraft{}, changed: st.Complete == 0 || st.DocVersion != docVersion,
 	}
 	if st.Generation == "" || st.Backend != backend {
 		b.wipe = st.Generation != ""
@@ -135,6 +149,7 @@ func (s *Service) newBuild(ctx context.Context, lib library.LibraryAdapter, back
 		b.state.Backend = backend
 		b.state.Complete = 0
 		b.state.PrunedSeq = 0
+		b.changed = true
 	}
 	return b, nil
 }
@@ -187,6 +202,7 @@ func (b *build) write(ctx context.Context, fn func(tx *sql.Tx, q *db.Queries, st
 func wipeIndex(ctx context.Context, tx *sql.Tx, q *db.Queries) error {
 	for _, del := range []func(context.Context) error{
 		q.DeleteAllLibraryTracks, q.DeleteOrphanLibraryTrackGenres, q.DeleteAllLibraryAlbums, q.DeleteAllLibraryArtists,
+		q.DeleteAllGenreAlbums, q.DeleteAllBrowseGenres,
 		func(ctx context.Context) error {
 			_, err := tx.ExecContext(ctx, `DELETE FROM library_tombstones`)
 			return err
@@ -253,6 +269,7 @@ func (b *build) batch(ctx context.Context, batch []library.IndexedTrack) error {
 			}
 			// The derived keys are ours; a client never sees them.
 			p.ArtistKey, p.SearchKey = c.row.ArtistKey, c.row.SearchKey
+			p.SortKey, p.ArtistSort = c.row.SortKey, c.row.ArtistSort
 			c.isChange = c.row != p || p.ChangedSeq == 0
 		} else {
 			c.isChange = true
@@ -335,6 +352,8 @@ func trackRow(t library.IndexedTrack) db.UpsertLibraryTrackParams {
 		AlbumArtist:    t.AlbumArtist,
 		AlbumArtistID:  t.AlbumArtistID,
 		SearchKey:      searchKey(t.Title),
+		SortKey:        SortKey(t.Title),
+		ArtistSort:     SortKey(t.Artist),
 	}
 	if rg := t.ReplayGain; rg != nil {
 		row.TrackGain, row.TrackPeak = nullFloat(rg.TrackGain), nullFloat(rg.TrackPeak)
@@ -372,6 +391,32 @@ func (b *build) draft(t library.IndexedTrack) {
 		a.row.Year = max(a.row.Year, int64(t.Year))
 		a.row.SongCount++
 		a.row.DurationMs += int64(t.DurationMs)
+		// An album is as old as its first song, so one late download doesn't
+		// bring an old album back to the top.
+		if t.AddedAt > 0 && (a.row.AddedAt == 0 || t.AddedAt < a.row.AddedAt) {
+			a.row.AddedAt = t.AddedAt
+		}
+	}
+	keys := map[string]struct{}{}
+	for _, label := range t.Genres {
+		k := matching.GenreKey(label)
+		if k == "" {
+			continue
+		}
+		g := b.genres[k]
+		if g == nil {
+			g = &genreDraft{labels: map[string]int{}, albums: map[string]int64{}}
+			b.genres[k] = g
+		}
+		g.labels[strings.TrimSpace(label)]++
+		if _, dup := keys[k]; dup {
+			continue // two spellings of one genre on the same song
+		}
+		keys[k] = struct{}{}
+		g.tracks++
+		if t.AlbumID != "" {
+			g.albums[t.AlbumID]++
+		}
 	}
 	refs := t.ArtistRefs
 	if len(refs) == 0 {
@@ -483,6 +528,9 @@ func (b *build) finish(ctx context.Context, missing map[string]int64) error {
 		if err := b.syncArtists(ctx, tx, q, covers, browsed); err != nil {
 			return err
 		}
+		if err := b.syncGenres(ctx, q); err != nil {
+			return err
+		}
 		expired, err := q.MaxLibraryTombstoneSeqBefore(ctx, now.Add(-b.s.opt.TombstoneTTL).Unix())
 		if err != nil {
 			return err
@@ -514,7 +562,7 @@ func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error
 		if d.mixed {
 			row.Artist, row.ArtistID = "Various Artists", ""
 		}
-		row.SearchKey = searchKey(row.Name)
+		row.SearchKey, row.SortKey, row.ArtistSort = searchKey(row.Name), SortKey(row.Name), SortKey(row.Artist)
 		prev, exists := old[id]
 		delete(old, id)
 		if row.DocID = prev.DocID; !exists {
@@ -523,6 +571,7 @@ func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error
 		} else if row == prev && !b.rewrite {
 			continue
 		}
+		b.changed = true
 		if err := q.UpsertLibraryAlbum(ctx, db.UpsertLibraryAlbumParams(row)); err != nil {
 			return err
 		}
@@ -531,6 +580,7 @@ func (b *build) syncAlbums(ctx context.Context, tx *sql.Tx, q *db.Queries) error
 		}
 	}
 	for _, r := range old {
+		b.changed = true
 		if err := q.DeleteLibraryAlbum(ctx, r.DocID); err != nil {
 			return err
 		}
@@ -555,22 +605,25 @@ func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, cove
 	for id, d := range b.artists {
 		prev, exists := old[id]
 		delete(old, id)
-		row := db.LibraryArtist{ArtistID: id, Name: d.name, CoverArtID: d.cover, AlbumCount: int64(len(d.albums))}
+		row := db.LibraryArtist{ArtistID: id, Name: d.name, CoverArtID: d.cover, AlbumCount: int64(len(d.albums)), Listed: 1}
 		if a, ok := covers[id]; ok {
 			row.Name, row.AlbumCount = a.Name, int64(a.AlbumCount)
 			if a.CoverArtID != "" {
 				row.CoverArtID = a.CoverArtID
 			}
 		} else if !browsed && exists {
-			row.Name, row.CoverArtID, row.AlbumCount = prev.Name, prev.CoverArtID, prev.AlbumCount
+			row.Name, row.CoverArtID, row.AlbumCount, row.Listed = prev.Name, prev.CoverArtID, prev.AlbumCount, prev.Listed
+		} else if browsed && len(covers) > 0 {
+			row.Listed = 0
 		}
-		row.SearchKey = searchKey(row.Name)
+		row.SearchKey, row.SortKey = searchKey(row.Name), SortKey(row.Name)
 		if row.DocID = prev.DocID; !exists {
 			row.DocID = next
 			next++
 		} else if row == prev && !b.rewrite {
 			continue
 		}
+		b.changed = true
 		if err := q.UpsertLibraryArtist(ctx, db.UpsertLibraryArtistParams(row)); err != nil {
 			return err
 		}
@@ -579,6 +632,7 @@ func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, cove
 		}
 	}
 	for _, r := range old {
+		b.changed = true
 		if err := q.DeleteLibraryArtist(ctx, r.DocID); err != nil {
 			return err
 		}
@@ -587,4 +641,88 @@ func (b *build) syncArtists(ctx context.Context, tx *sql.Tx, q *db.Queries, cove
 		}
 	}
 	return nil
+}
+
+// syncGenres brings the genre list and the genres of each album in line with
+// the walk.
+func (b *build) syncGenres(ctx context.Context, q *db.Queries) error {
+	links, err := q.ListGenreAlbums(ctx)
+	if err != nil {
+		return err
+	}
+	type link struct{ genre, album string }
+	old := make(map[link]int64, len(links))
+	for _, l := range links {
+		old[link{l.GenreKey, l.AlbumID}] = l.Tracks
+	}
+	for key, g := range b.genres {
+		for album, n := range g.albums {
+			l := link{key, album}
+			had := old[l]
+			delete(old, l)
+			if had == n {
+				continue
+			}
+			if err := q.UpsertGenreAlbum(ctx, db.UpsertGenreAlbumParams{GenreKey: key, AlbumID: album, Tracks: n}); err != nil {
+				return err
+			}
+		}
+	}
+	for l := range old {
+		if err := q.DeleteGenreAlbum(ctx, db.DeleteGenreAlbumParams{GenreKey: l.genre, AlbumID: l.album}); err != nil {
+			return err
+		}
+	}
+
+	rows := b.genreRows()
+	have, err := q.ListBrowseGenres(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.Equal(rows, have) {
+		return nil
+	}
+	b.changed = true
+	if err := q.DeleteAllBrowseGenres(ctx); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if err := q.InsertBrowseGenre(ctx, db.InsertBrowseGenreParams(r)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// genreRows lists the genres of this walk, biggest first. Each is pictured by
+// the album with the most songs in it that no bigger genre already uses.
+func (b *build) genreRows() []db.LibraryGenre {
+	rows := make([]db.LibraryGenre, 0, len(b.genres))
+	for key, g := range b.genres {
+		label, most := "", 0
+		for l, n := range g.labels {
+			if n > most || (n == most && l < label) {
+				label, most = l, n
+			}
+		}
+		rows = append(rows, db.LibraryGenre{GenreKey: key, Label: label, Tracks: g.tracks, Albums: int64(len(g.albums))})
+	}
+	slices.SortFunc(rows, func(x, y db.LibraryGenre) int {
+		return cmp.Or(cmp.Compare(y.Tracks, x.Tracks), cmp.Compare(x.GenreKey, y.GenreKey))
+	})
+	used := map[string]bool{}
+	for i := range rows {
+		best, bestN, bestUsed := "", int64(0), true
+		for album, n := range b.genres[rows[i].GenreKey].albums {
+			u := used[album]
+			if best == "" || (bestUsed && !u) || (u == bestUsed && (n > bestN || (n == bestN && album < best))) {
+				best, bestN, bestUsed = album, n, u
+			}
+		}
+		if best != "" {
+			used[best] = true
+			rows[i].CoverArtID = b.albums[best].row.CoverArtID
+		}
+	}
+	return rows
 }

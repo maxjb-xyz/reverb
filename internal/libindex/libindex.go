@@ -73,6 +73,9 @@ type Options struct {
 	// Backend names the live library; track ids from one backend mean nothing
 	// in another. Nil: there is only ever one.
 	Backend func() string
+	// OnChange is called after a rebuild that changed the index. It must not
+	// block. May be nil.
+	OnChange func()
 }
 
 // Service builds and serves the index.
@@ -96,6 +99,9 @@ type Service struct {
 
 	wordsMu sync.Mutex
 	words   *vocabulary
+
+	moodsMu sync.Mutex
+	moods   *moodSet
 }
 
 // New constructs a Service over the app database.

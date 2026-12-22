@@ -1,8 +1,9 @@
 -- name: UpsertLibraryTrack :exec
 INSERT INTO library_tracks (library_track_id, title, artist, artist_key, artist_id, album, album_id, cover_art_id,
   track_number, disc_number, duration_ms, bit_rate, suffix, content_type, isrc, year, genres, added_at, epoch,
-  album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  album_artist, album_artist_id, track_gain, track_peak, album_gain, album_peak, search_key, doc_id, changed_seq,
+  sort_key, artist_sort)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (library_track_id) DO UPDATE SET
   title = excluded.title, artist = excluded.artist, artist_key = excluded.artist_key, artist_id = excluded.artist_id,
   album = excluded.album, album_id = excluded.album_id, cover_art_id = excluded.cover_art_id,
@@ -12,7 +13,8 @@ ON CONFLICT (library_track_id) DO UPDATE SET
   album_artist = excluded.album_artist, album_artist_id = excluded.album_artist_id,
   track_gain = excluded.track_gain, track_peak = excluded.track_peak,
   album_gain = excluded.album_gain, album_peak = excluded.album_peak,
-  search_key = excluded.search_key, doc_id = excluded.doc_id, changed_seq = excluded.changed_seq;
+  search_key = excluded.search_key, doc_id = excluded.doc_id, changed_seq = excluded.changed_seq,
+  sort_key = excluded.sort_key, artist_sort = excluded.artist_sort;
 
 -- name: DeleteLibraryTrackGenres :exec
 DELETE FROM library_track_genres WHERE library_track_id = ?;
@@ -154,11 +156,13 @@ DELETE FROM library_tombstones WHERE seq <= ?;
 SELECT * FROM library_albums;
 
 -- name: UpsertLibraryAlbum :exec
-INSERT INTO library_albums (doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key)
-VALUES (?,?,?,?,?,?,?,?,?,?)
+INSERT INTO library_albums (doc_id, album_id, name, artist, artist_id, cover_art_id, year, song_count, duration_ms, search_key,
+  sort_key, artist_sort, added_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT (doc_id) DO UPDATE SET
   name = excluded.name, artist = excluded.artist, artist_id = excluded.artist_id, cover_art_id = excluded.cover_art_id,
-  year = excluded.year, song_count = excluded.song_count, duration_ms = excluded.duration_ms, search_key = excluded.search_key;
+  year = excluded.year, song_count = excluded.song_count, duration_ms = excluded.duration_ms, search_key = excluded.search_key,
+  sort_key = excluded.sort_key, artist_sort = excluded.artist_sort, added_at = excluded.added_at;
 
 -- name: DeleteLibraryAlbum :exec
 DELETE FROM library_albums WHERE doc_id = ?;
@@ -170,10 +174,11 @@ DELETE FROM library_albums;
 SELECT * FROM library_artists;
 
 -- name: UpsertLibraryArtist :exec
-INSERT INTO library_artists (doc_id, artist_id, name, cover_art_id, album_count, search_key)
-VALUES (?,?,?,?,?,?)
+INSERT INTO library_artists (doc_id, artist_id, name, cover_art_id, album_count, search_key, sort_key, listed)
+VALUES (?,?,?,?,?,?,?,?)
 ON CONFLICT (doc_id) DO UPDATE SET
-  name = excluded.name, cover_art_id = excluded.cover_art_id, album_count = excluded.album_count, search_key = excluded.search_key;
+  name = excluded.name, cover_art_id = excluded.cover_art_id, album_count = excluded.album_count, search_key = excluded.search_key,
+  sort_key = excluded.sort_key, listed = excluded.listed;
 
 -- name: DeleteLibraryArtist :exec
 DELETE FROM library_artists WHERE doc_id = ?;
@@ -205,3 +210,48 @@ ORDER BY search_key, doc_id LIMIT sqlc.arg('max');
 SELECT doc_id FROM library_artists
 WHERE search_key >= sqlc.arg('key') AND search_key < sqlc.arg('upper')
 ORDER BY search_key, doc_id LIMIT sqlc.arg('max');
+
+-- name: ListGenreAlbums :many
+SELECT genre_key, album_id, tracks FROM library_album_genres;
+
+-- name: UpsertGenreAlbum :exec
+INSERT INTO library_album_genres (genre_key, album_id, tracks) VALUES (?,?,?)
+ON CONFLICT (genre_key, album_id) DO UPDATE SET tracks = excluded.tracks;
+
+-- name: DeleteGenreAlbum :exec
+DELETE FROM library_album_genres WHERE genre_key = ? AND album_id = ?;
+
+-- name: DeleteAllGenreAlbums :exec
+DELETE FROM library_album_genres;
+
+-- name: ListBrowseGenres :many
+SELECT * FROM library_genres ORDER BY tracks DESC, genre_key;
+
+-- name: InsertBrowseGenre :exec
+INSERT INTO library_genres (genre_key, label, tracks, albums, cover_art_id) VALUES (?,?,?,?,?);
+
+-- name: DeleteAllBrowseGenres :exec
+DELETE FROM library_genres;
+
+-- name: ListAlbumDecades :many
+-- cover_art_id comes from the row MAX picks: the decade's newest arrival.
+SELECT CAST(year / 10 * 10 AS INTEGER) AS decade, COUNT(*) AS albums, MAX(added_at) AS newest, cover_art_id
+FROM library_albums WHERE year > 0 GROUP BY decade ORDER BY decade DESC;
+
+-- name: ListTrackDecades :many
+SELECT CAST(year / 10 * 10 AS INTEGER) AS decade, COUNT(*) AS tracks
+FROM library_tracks WHERE year > 0 GROUP BY decade ORDER BY decade DESC;
+
+-- name: ListLibraryTracksByTitle :many
+-- Songs by one artist with this folded title: where a play in the listening
+-- history points in today's library.
+SELECT * FROM library_tracks WHERE search_key = ? AND artist_key = ? ORDER BY library_track_id LIMIT 20;
+
+-- name: ListLibraryAlbumsByName :many
+SELECT * FROM library_albums WHERE search_key = ? ORDER BY album_id LIMIT 20;
+
+-- name: ListLibraryArtistsByName :many
+SELECT * FROM library_artists WHERE search_key = ? ORDER BY artist_id LIMIT 20;
+
+-- name: GetLibraryArtist :one
+SELECT * FROM library_artists WHERE artist_id = ?;
