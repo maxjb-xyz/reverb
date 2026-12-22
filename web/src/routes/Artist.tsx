@@ -323,7 +323,7 @@ export default function Artist() {
                   item={pageLikeRef('artist', { source: detail.source, id: detail.id, libraryId: detail.libraryArtistId, name: detail.name, coverUrl: detail.coverUrl })}
                 />
                 <FollowButton source={source} id={id} name={detail.name} />
-                {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" />}
+                {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" compact />}
                 {canAutoApprove && detail.resolved && allMissingTracks.length > 0 && (
                   <Button
                     variant="secondary"

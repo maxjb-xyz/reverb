@@ -424,13 +424,13 @@ export default function SyncedPlaylist() {
     <div className="space-y-6">
       {/* Gradient wash header */}
       <PageHero rgb={palette?.rgb} onVisibleChange={(v) => setHeroGone(!v)}>
-        <header className="relative z-10 flex items-end gap-6 pt-2">
+        <header className="relative z-10 flex items-end gap-4 pt-2 sm:gap-6">
           {/* Cover — interactive (change-cover) for the owner, with mode='once' */}
-          <div className="relative flex-none group/cover">
+          <div className="relative h-28 w-28 flex-none group/cover sm:h-52 sm:w-52">
             <Cover
               src={detail.coverUrl}
               alt={detail.name}
-              size={208}
+              size="full"
               rounded="md"
               className="shadow-cover"
             />
@@ -481,7 +481,7 @@ export default function SyncedPlaylist() {
                 ref={nameInputRef}
                 value={nameInput}
                 aria-label="Playlist name"
-                className="text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
+                className="text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
                 onChange={(e) => setNameInput(e.target.value)}
                 onBlur={() => void handleRename()}
                 onKeyDown={(e) => {
@@ -494,7 +494,7 @@ export default function SyncedPlaylist() {
             ) : (
               <h1
                 className={[
-                  'text-4xl font-black leading-tight tracking-tight text-text-primary truncate',
+                  'text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary truncate',
                   canManage ? 'cursor-pointer hover:opacity-80 transition-opacity' : '',
                 ].join(' ')}
                 onClick={
