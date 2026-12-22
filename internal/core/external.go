@@ -1,5 +1,7 @@
 package core
 
+import "time"
+
 // MatchStatus is the verdict of MatchingService for an external result.
 type MatchStatus string
 
@@ -78,13 +80,27 @@ type ExternalArtist struct {
 
 // ExternalAlbum is an album fetched from a SearchSource (GetAlbum).
 type ExternalAlbum struct {
-	Source      string           `json:"source"`
-	ExternalID  string           `json:"externalId"`
-	Name        string           `json:"name"`
-	Artist      string           `json:"artist"`
-	CoverURL    string           `json:"coverUrl,omitempty"`
-	Year        int              `json:"year"`
+	Source     string `json:"source"`
+	ExternalID string `json:"externalId"`
+	Name       string `json:"name"`
+	Artist     string `json:"artist"`
+	CoverURL   string `json:"coverUrl,omitempty"`
+	Year       int    `json:"year"`
+	// ReleaseDate is YYYY-MM-DD, or YYYY-MM / YYYY when the source knows no more.
+	ReleaseDate string           `json:"releaseDate,omitempty"`
 	Kind        string           `json:"kind,omitempty"` // "album" | "single"
 	TotalTracks int              `json:"totalTracks,omitempty"`
 	Tracks      []ExternalResult `json:"tracks"`
+}
+
+// CleanReleaseDate returns a source's release date when it is a real date
+// (YYYY-MM-DD, YYYY-MM or YYYY), and "" otherwise. Sources send placeholders
+// such as "0000-00-00" for dates they don't know.
+func CleanReleaseDate(s string) string {
+	for _, layout := range []string{"2006-01-02", "2006-01", "2006"} {
+		if t, err := time.Parse(layout, s); err == nil && t.Year() > 0 {
+			return s
+		}
+	}
+	return ""
 }

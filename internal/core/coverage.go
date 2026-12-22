@@ -39,7 +39,8 @@ type DiscographyAlbum struct {
 	Name           string `json:"name"`
 	CoverURL       string `json:"coverUrl,omitempty"`
 	Year           int    `json:"year"`
-	Kind           string `json:"kind"` // "album" | "single"
+	ReleaseDate    string `json:"releaseDate,omitempty"` // YYYY-MM-DD, or less when the source knows no more
+	Kind           string `json:"kind"`                  // "album" | "single"
 	TotalTracks    int    `json:"totalTracks"`
 	LibraryAlbumID string `json:"libraryAlbumId,omitempty"`
 }

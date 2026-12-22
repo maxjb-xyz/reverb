@@ -358,6 +358,9 @@ func TestGetArtistDiscographyMapsAndFilters(t *testing.T) {
 	if albums[0].Name != "OK Computer" || albums[0].Kind != "album" || albums[0].TotalTracks != 12 || albums[0].Year != 1997 {
 		t.Fatalf("bad album mapping: %+v", albums[0])
 	}
+	if albums[0].ReleaseDate != "1997-05-21" {
+		t.Fatalf("ReleaseDate = %q", albums[0].ReleaseDate)
+	}
 	if albums[0].Artist != "Radiohead" {
 		t.Fatalf("album Artist not populated: %q", albums[0].Artist)
 	}

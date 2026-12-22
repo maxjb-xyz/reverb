@@ -209,3 +209,56 @@ func TestArtistTopTracks(t *testing.T) {
 		t.Fatalf("top = %+v", got)
 	}
 }
+
+func TestDiscographyFollowsPagesAndCarriesDatesAndKinds(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Query().Get("index"))
+		if r.URL.Query().Get("index") == "0" {
+			w.Write([]byte(`{"data": [
+				{"id": 1, "title": "Album", "release_date": "2027-03-01", "record_type": "album"},
+				{"id": 2, "title": "EP", "release_date": "0000-00-00", "record_type": "ep"}],
+				"next": "https://api.deezer.com/artist/27/albums?index=2"}`))
+			return
+		}
+		w.Write([]byte(`{"data": [{"id": 3, "title": "Song", "release_date": "2027-04-01", "record_type": "single"}]}`))
+	}))
+	defer srv.Close()
+	a := deezer.New().WithBaseURL(srv.URL)
+	if err := a.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	albums, err := a.GetArtistDiscography(context.Background(), "27")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(asked, ",") != "0,2" || len(albums) != 3 {
+		t.Fatalf("asked %v, got %d albums", asked, len(albums))
+	}
+	got := []string{}
+	for _, al := range albums {
+		got = append(got, al.Kind+" "+al.ReleaseDate)
+	}
+	if want := "album 2027-03-01|single |single 2027-04-01"; strings.Join(got, "|") != want {
+		t.Fatalf("got %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
+// A page that fails must fail the whole list: a cut-off one would look complete.
+func TestDiscographyFailsWhenAPageFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("index") == "0" {
+			w.Write([]byte(`{"data": [{"id": 1, "title": "Album"}], "next": "more"}`))
+			return
+		}
+		w.Write([]byte(`{"error": {"type": "Exception", "message": "Quota limit exceeded", "code": 4}}`))
+	}))
+	defer srv.Close()
+	a := deezer.New().WithBaseURL(srv.URL)
+	if err := a.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	if albums, err := a.GetArtistDiscography(context.Background(), "27"); err == nil {
+		t.Fatalf("no error, got %+v", albums)
+	}
+}
