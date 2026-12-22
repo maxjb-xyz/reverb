@@ -385,7 +385,7 @@ func TestSearch_LargeLibrary(t *testing.T) {
 		r := e.search(t, c.q)
 		took := time.Since(start)
 		t.Logf("%-17s %8v  %d tracks, %d albums, %d artists", c.name, took.Round(100*time.Microsecond), len(r.Tracks), len(r.Albums), len(r.Artists))
-		if took > 3*time.Second {
+		if took > slowdown*3*time.Second {
 			t.Errorf("%s took %v", c.name, took)
 		}
 		if (c.name == "typo" || c.name == "title and artist") && !slices.Contains(trackIDs(r), tk.ID) {
