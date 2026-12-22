@@ -14,7 +14,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // followSource is a source with one artist, "1", and one recent release.
@@ -40,7 +39,7 @@ func (f *followSource) GetArtistDiscography(context.Context, string) ([]core.Ext
 
 func followTestServer(t *testing.T) (srv *Server, src *followSource, svc *follow.Service, ann, bob *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/follow.db")
+	st, err := openStore(t.TempDir() + "/follow.db")
 	if err != nil {
 		t.Fatal(err)
 	}

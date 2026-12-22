@@ -62,7 +62,7 @@ func (k kv) Put(ctx context.Context, key, v string) error {
 
 func discordServer(t *testing.T) (*Server, *http.Cookie, *store.Store, *fakeDiscordBot, *discord.Links) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/discord.db")
+	st, err := openStore(t.TempDir() + "/discord.db")
 	if err != nil {
 		t.Fatal(err)
 	}

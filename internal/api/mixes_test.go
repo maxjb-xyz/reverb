@@ -23,7 +23,7 @@ import (
 
 func mixesTestServer(t *testing.T, with bool) (*Server, *http.Cookie, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/mixes.db")
+	st, err := openStore(t.TempDir() + "/mixes.db")
 	if err != nil {
 		t.Fatal(err)
 	}

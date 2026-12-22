@@ -10,7 +10,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/auth"
 	"github.com/maxjb-xyz/reverb/internal/playlistsync"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/wiring"
 )
 
@@ -35,7 +34,7 @@ func TestDownloadRequiresCapability(t *testing.T) {
 // Returns the server; callers complete setup + login via the public API.
 func realSyncServer(t *testing.T) *Server {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/realsync.db")
+	st, err := openStore(t.TempDir() + "/realsync.db")
 	if err != nil {
 		t.Fatal(err)
 	}

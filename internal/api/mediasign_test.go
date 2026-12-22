@@ -30,7 +30,7 @@ type signFixture struct {
 
 func newSignFixture(t *testing.T) *signFixture {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/sign.db")
+	st, err := openStore(t.TempDir() + "/sign.db")
 	if err != nil {
 		t.Fatal(err)
 	}

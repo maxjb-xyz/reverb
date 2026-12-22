@@ -11,7 +11,6 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 var errActiveClear = errors.New("cannot clear active job")
@@ -80,7 +79,7 @@ func (m *fakeManager) ClearFinished(context.Context) ([]string, error) {
 
 func downloadTestServer(t *testing.T, mgr DownloadManager) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func TestLibraryStatus_ReportsSupervisorState(t *testing.T) {
@@ -52,7 +51,7 @@ func TestLibraryStatus_FallbackLibraryPresent(t *testing.T) {
 
 func TestLibraryStatus_FallbackNoLibrary(t *testing.T) {
 	// Build a server with no library configured (Library: nil).
-	st, err := store.Open(t.TempDir() + "/ls.db")
+	st, err := openStore(t.TempDir() + "/ls.db")
 	if err != nil {
 		t.Fatal(err)
 	}

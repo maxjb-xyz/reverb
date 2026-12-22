@@ -17,7 +17,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/playlistsync"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeSync is a controllable SyncService for handler tests.
@@ -147,7 +146,7 @@ func syncTestServer(t *testing.T, svc SyncService) (*Server, *http.Cookie) {
 // syncTestServerWithDataDir builds a Server with a fake sync service and a data dir.
 func syncTestServerWithDataDir(t *testing.T, svc SyncService, dataDir string) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/sync.db")
+	st, err := openStore(t.TempDir() + "/sync.db")
 	if err != nil {
 		t.Fatal(err)
 	}

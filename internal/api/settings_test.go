@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func newRec() *httptest.ResponseRecorder { return httptest.NewRecorder() }
@@ -139,7 +137,7 @@ func TestDefaultDownloaderSettingRemoved(t *testing.T) {
 // field in GET /settings (default 0 when unset) and that PUT /settings persists
 // it and round-trips (admin). Also validates non-negative enforcement.
 func TestMaxPendingRequestsPerUserSetting(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/quota.db")
+	st, err := openStore(t.TempDir() + "/quota.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +204,7 @@ func TestMaxPendingRequestsPerUserSetting(t *testing.T) {
 }
 
 func TestLibraryBackendModeSetting(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/s.db")
+	st, err := openStore(t.TempDir() + "/s.db")
 	if err != nil {
 		t.Fatal(err)
 	}

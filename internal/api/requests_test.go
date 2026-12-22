@@ -21,7 +21,7 @@ import (
 // / auto_approve) session cookie is returned alongside the server.
 func requestTestServer(t *testing.T, mgr DownloadManager) (*store.Store, *Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/req.db")
+	st, err := openStore(t.TempDir() + "/req.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +740,7 @@ type batchRespWithQuota struct {
 // (so tests can write settings), the server, and the owner cookie.
 func quotaTestServer(t *testing.T, mgr DownloadManager) (*store.Store, *Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/quota.db")
+	st, err := openStore(t.TempDir() + "/quota.db")
 	if err != nil {
 		t.Fatal(err)
 	}

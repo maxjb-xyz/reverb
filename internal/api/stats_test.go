@@ -11,7 +11,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/catalog"
 	"github.com/maxjb-xyz/reverb/internal/play"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // statsTestServer builds a Server with real play.Stats + play.Service wired in.
@@ -19,7 +18,7 @@ import (
 // service (so tests can create additional users), and the play service for seeding.
 func statsTestServer(t *testing.T) (*Server, *http.Cookie, string, *play.Service) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/stats.db")
+	st, err := openStore(t.TempDir() + "/stats.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +134,7 @@ func TestStatsSummaryWindowExcludes(t *testing.T) {
 
 // TestStatsSummaryPerUserIsolation verifies user-2's plays never appear in user-1's summary.
 func TestStatsSummaryPerUserIsolation(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/stats-iso.db")
+	st, err := openStore(t.TempDir() + "/stats-iso.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +664,7 @@ func TestStatsRequiresAuth(t *testing.T) {
 
 // TestStatsNilServiceReturns503 verifies that 503 is returned when Stats is nil.
 func TestStatsNilServiceReturns503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/stats-nil.db")
+	st, err := openStore(t.TempDir() + "/stats-nil.db")
 	if err != nil {
 		t.Fatal(err)
 	}

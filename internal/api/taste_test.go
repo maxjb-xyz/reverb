@@ -19,7 +19,7 @@ import (
 
 func tasteTestServer(t *testing.T) (*Server, *http.Cookie, string, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/taste.db")
+	st, err := openStore(t.TempDir() + "/taste.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTasteEndpoints_Unauthenticated401(t *testing.T) {
 }
 
 func TestTasteEndpoints_NilServiceIs503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/x.db")
+	st, err := openStore(t.TempDir() + "/x.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestTasteSignal_LibraryHelperKeysLikePlays(t *testing.T) {
 }
 
 func TestAddSyncedTrack_RecordsPlaylistAddSignal(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/sig.db")
+	st, err := openStore(t.TempDir() + "/sig.db")
 	if err != nil {
 		t.Fatal(err)
 	}

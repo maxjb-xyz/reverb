@@ -15,7 +15,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/coverage"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeCoverage is a controllable CoverageService for handler tests.
@@ -102,7 +101,7 @@ func (f *fakeCoverage) CountLibraryArtists(context.Context) (int, error) {
 // coverageTestServer builds a Server with a fake coverage service + download manager.
 func coverageTestServer(t *testing.T, cov CoverageService, mgr DownloadManager) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}

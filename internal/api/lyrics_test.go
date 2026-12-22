@@ -7,7 +7,6 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/library/lyrics"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeLyrics implements the LyricsProvider seam.
@@ -26,7 +25,7 @@ func (f *fakeLyrics) Get(_ context.Context, req lyrics.Request) (lyrics.Lyrics, 
 // the given LyricsProvider wired in.
 func lyricsTestServer(t *testing.T, lp LyricsProvider) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/lyrics.db")
+	st, err := openStore(t.TempDir() + "/lyrics.db")
 	if err != nil {
 		t.Fatal(err)
 	}

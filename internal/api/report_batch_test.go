@@ -33,7 +33,7 @@ type reportEnv struct {
 // has linked Last.fm.
 func newReportEnv(t *testing.T) reportEnv {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/report.db")
+	st, err := openStore(t.TempDir() + "/report.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,7 +47,7 @@ type lifecycleEnv struct {
 
 func newLifecycleEnv(t *testing.T, recheck time.Duration) *lifecycleEnv {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/life.db")
+	st, err := openStore(t.TempDir() + "/life.db")
 	if err != nil {
 		t.Fatal(err)
 	}

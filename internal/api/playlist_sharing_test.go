@@ -89,7 +89,7 @@ var cast = map[string]string{
 
 func newShareEnv(t *testing.T) *shareEnv {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/share.db")
+	st, err := openStore(t.TempDir() + "/share.db")
 	if err != nil {
 		t.Fatal(err)
 	}

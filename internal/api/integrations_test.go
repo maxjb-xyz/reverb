@@ -16,7 +16,7 @@ import (
 // owner session (full admin / can_manage_library capabilities).
 func buildIntegrationServer(t *testing.T) (*Server, *http.Cookie, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/integrations2.db")
+	st, err := openStore(t.TempDir() + "/integrations2.db")
 	if err != nil {
 		t.Fatal(err)
 	}

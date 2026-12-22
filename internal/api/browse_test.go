@@ -16,7 +16,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // pagedLibrary has 1201 albums of one song each. It pages them like a Subsonic
@@ -58,7 +57,7 @@ func (l *pagedLibrary) WalkTracks(_ context.Context, fn func([]library.IndexedTr
 
 func pagedServer(t *testing.T) (*Server, *http.Cookie, *pagedLibrary, *libindex.Service) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/browse.db")
+	st, err := openStore(t.TempDir() + "/browse.db")
 	if err != nil {
 		t.Fatal(err)
 	}

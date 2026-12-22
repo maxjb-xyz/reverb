@@ -11,7 +11,6 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/auth"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // send issues a request after applying mutate.
@@ -368,7 +367,7 @@ func TestDisabledUserLosesAppSession(t *testing.T) {
 }
 
 func TestRenewalRefreshesCookieOnly(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/renew.db")
+	st, err := openStore(t.TempDir() + "/renew.db")
 	if err != nil {
 		t.Fatal(err)
 	}

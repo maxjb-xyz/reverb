@@ -56,6 +56,7 @@ func (e *env) dump(t *testing.T) map[string][]string {
 // A big change used to be one long transaction at the end, and everybody else's
 // writes failed after waiting five seconds for it.
 func TestRun_WritesAFewRowsAtATime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	count := func() (n [4]int) {
 		if err := e.svc.sqldb.QueryRow(`SELECT (SELECT count(*) FROM library_tombstones), (SELECT count(*) FROM library_albums WHERE name LIKE '%two'),
@@ -86,6 +87,7 @@ func TestRun_WritesAFewRowsAtATime(t *testing.T) {
 }
 
 func TestRun_StoppedAnywhereTheNextRunFinishesTheJob(t *testing.T) {
+	t.Parallel()
 	second := append(manySongs(300, 300, "two"), manySongs(900, 300, "two")...)
 	clean := newEnv(t)
 	clean.set(second...)

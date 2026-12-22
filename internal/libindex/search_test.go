@@ -287,7 +287,9 @@ func TestEditDistance(t *testing.T) {
 	}
 }
 
-// --- 50k tracks ---
+// --- 50k tracks (far fewer under the race detector) ---
+
+const largeTracks = 50_000 / slowdown
 
 func syntheticLibrary(n int) [][]library.IndexedTrack {
 	rng := rand.New(rand.NewSource(1))
@@ -339,19 +341,19 @@ func largeEnv(tb testing.TB) (*env, library.IndexedTrack) {
 	if err := st.Migrate(); err != nil {
 		tb.Fatal(err)
 	}
-	e := &env{q: st.Q(), lib: &fakeLib{batches: syntheticLibrary(50_000)}}
+	e := &env{q: st.Q(), lib: &fakeLib{batches: syntheticLibrary(largeTracks)}}
 	e.svc = New(st.DB(), func() (library.LibraryAdapter, []search.SearchSource) { return e.lib, nil }, time.Now, Options{}).NoPace()
 	start := time.Now()
 	if err := e.svc.Run(context.Background()); err != nil {
 		tb.Fatal(err)
 	}
-	tb.Logf("first index of 50k tracks: %v", time.Since(start).Round(time.Millisecond))
+	tb.Logf("first index of %d tracks: %v", largeTracks, time.Since(start).Round(time.Millisecond))
 	start = time.Now()
 	if err := e.svc.Run(context.Background()); err != nil {
 		tb.Fatal(err)
 	}
 	tb.Logf("rebuild with nothing changed: %v", time.Since(start).Round(time.Millisecond))
-	return e, e.lib.batches[40][123]
+	return e, e.lib.batches[len(e.lib.batches)*2/5][123]
 }
 
 // typo drops a letter from the middle of the longest word.
@@ -385,7 +387,7 @@ func TestSearch_LargeLibrary(t *testing.T) {
 		r := e.search(t, c.q)
 		took := time.Since(start)
 		t.Logf("%-17s %8v  %d tracks, %d albums, %d artists", c.name, took.Round(100*time.Microsecond), len(r.Tracks), len(r.Albums), len(r.Artists))
-		if took > slowdown*3*time.Second {
+		if took > 3*time.Second {
 			t.Errorf("%s took %v", c.name, took)
 		}
 		if (c.name == "typo" || c.name == "title and artist") && !slices.Contains(trackIDs(r), tk.ID) {

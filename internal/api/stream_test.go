@@ -17,7 +17,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/resolver"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func TestStreamProxyForwardsRangeAnd206(t *testing.T) {
@@ -137,7 +136,7 @@ var _ library.LibraryAdapter = (*stubLibrary)(nil)
 // stubLibTestServer builds a Server wired to an arbitrary library.LibraryAdapter.
 func stubLibTestServer(t *testing.T, lib library.LibraryAdapter) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/stub.db")
+	st, err := openStore(t.TempDir() + "/stub.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +226,7 @@ func (r *countingResolver) Resolve(_ context.Context, _ string) (resolver.Addres
 // library.LibraryAdapter and a Resolver implementation.
 func stubLibTestServerWithResolver(t *testing.T, lib library.LibraryAdapter, res Resolver) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/stub-res.db")
+	st, err := openStore(t.TempDir() + "/stub-res.db")
 	if err != nil {
 		t.Fatal(err)
 	}

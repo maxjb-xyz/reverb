@@ -14,13 +14,12 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/taste"
 )
 
 func discoverTestServer(t *testing.T, with bool) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/discover.db")
+	st, err := openStore(t.TempDir() + "/discover.db")
 	if err != nil {
 		t.Fatal(err)
 	}

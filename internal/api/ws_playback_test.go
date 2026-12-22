@@ -13,12 +13,11 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/playback"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func wsPlaybackServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/ws.db")
+	st, err := openStore(t.TempDir() + "/ws.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ import (
 // the store handle so tests can query recorded plays directly.
 func playsTestServer(t *testing.T) (*Server, *http.Cookie, string, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/plays.db")
+	st, err := openStore(t.TempDir() + "/plays.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestHandleDeletePlay_UnauthenticatedReturns401(t *testing.T) {
 // TestHandleDeletePlay_NilServiceReturns503 verifies that when s.deps.Play is nil
 // the handler returns 503 Service Unavailable.
 func TestHandleDeletePlay_NilServiceReturns503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/plays-del-nil.db")
+	st, err := openStore(t.TempDir() + "/plays-del-nil.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestHandlePlay_UnauthenticatedReturns401(t *testing.T) {
 // TestHandlePlay_NilServiceReturns503 verifies that when s.deps.Play is nil the
 // handler returns 503 Service Unavailable.
 func TestHandlePlay_NilServiceReturns503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/plays-nil.db")
+	st, err := openStore(t.TempDir() + "/plays-nil.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/taste"
 )
 
@@ -24,7 +23,7 @@ import (
 func likesTestServer(t *testing.T) (srv *Server, ann, bob *http.Cookie) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(t.TempDir() + "/likes.db")
+	st, err := openStore(t.TempDir() + "/likes.db")
 	if err != nil {
 		t.Fatal(err)
 	}

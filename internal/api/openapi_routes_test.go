@@ -20,7 +20,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/playback"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/request"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 const apiPrefix = "/api/v1"
@@ -207,7 +206,7 @@ func TestSpecSchemas(t *testing.T) {
 // middleware, and for every handler's "not available" answer.
 func specBareServer(t *testing.T) (*Server, *auth.Service) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/bare.db")
+	st, err := openStore(t.TempDir() + "/bare.db")
 	if err != nil {
 		t.Fatal(err)
 	}

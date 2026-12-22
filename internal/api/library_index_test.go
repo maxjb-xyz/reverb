@@ -16,7 +16,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // indexedLibrary is a library whose tracks can be walked. Its own search
@@ -46,7 +45,7 @@ func (l *indexedLibrary) Search(context.Context, string, []core.EntityType) (cor
 
 func indexedServer(t *testing.T) (*Server, *http.Cookie, *indexedLibrary, *libindex.Service) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/index.db")
+	st, err := openStore(t.TempDir() + "/index.db")
 	if err != nil {
 		t.Fatal(err)
 	}

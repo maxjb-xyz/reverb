@@ -362,7 +362,12 @@ func TestSortKey(t *testing.T) {
 	}
 }
 
-// --- 10k albums, 100k tracks ---
+// --- 10k albums, 100k tracks (far fewer under the race detector) ---
+
+const (
+	hugeTracks = 100_000 / slowdown
+	hugeAlbums = hugeTracks / 10
+)
 
 func hugeEnv(tb testing.TB) *env {
 	tb.Helper()
@@ -374,7 +379,7 @@ func hugeEnv(tb testing.TB) *env {
 	if err := st.Migrate(); err != nil {
 		tb.Fatal(err)
 	}
-	batches := syntheticLibrary(100_000)
+	batches := syntheticLibrary(hugeTracks)
 	rng := rand.New(rand.NewSource(2))
 	i := 0
 	for _, b := range batches {
@@ -392,7 +397,7 @@ func hugeEnv(tb testing.TB) *env {
 	}
 	e := &env{q: st.Q(), lib: &fakeLib{batches: batches}}
 	e.svc = New(st.DB(), func() (library.LibraryAdapter, []search.SearchSource) { return e.lib, nil }, time.Now, Options{}).NoPace()
-	for _, what := range []string{"first index of 100k tracks", "rebuild with nothing changed"} {
+	for _, what := range []string{fmt.Sprintf("first index of %d tracks", hugeTracks), "rebuild with nothing changed"} {
 		start := time.Now()
 		if err := e.svc.Run(context.Background()); err != nil {
 			tb.Fatal(err)
@@ -461,9 +466,9 @@ func TestBrowse_LargeLibrary(t *testing.T) {
 	for _, sort := range []string{SortAdded, SortTitle, SortArtist, SortYear} {
 		desc := sort == SortAdded || sort == SortYear
 		timed("albums by "+sort, albums(Browse{Sort: sort, Desc: desc}))
-		timed("albums by "+sort+", last page", albums(Browse{Sort: sort, Desc: desc, Offset: 9900}))
+		timed("albums by "+sort+", last page", albums(Browse{Sort: sort, Desc: desc, Offset: hugeAlbums - 100}))
 		timed("songs by "+sort, tracks(Browse{Sort: sort, Desc: desc}))
-		timed("songs by "+sort+", last page", tracks(Browse{Sort: sort, Desc: desc, Offset: 99_900}))
+		timed("songs by "+sort+", last page", tracks(Browse{Sort: sort, Desc: desc, Offset: hugeTracks - 100}))
 		timed("songs by "+sort+", other way", tracks(Browse{Sort: sort, Desc: !desc}))
 	}
 	timed("albums, words", albums(Browse{Filter: Filter{Q: "ka"}, Sort: SortTitle}))
@@ -486,16 +491,16 @@ func TestBrowse_LargeLibrary(t *testing.T) {
 	// Every album comes up exactly once over all pages, also with a sort full
 	// of ties.
 	seen := map[string]bool{}
-	for off := 0; off < 10_000; off += 500 {
+	for off := 0; off < hugeAlbums; off += 500 {
 		l, total, err := e.svc.BrowseAlbums(ctx, Browse{Sort: SortYear, Desc: true, Limit: 500, Offset: off})
-		if err != nil || total != 10_000 {
+		if err != nil || total != hugeAlbums {
 			t.Fatal(total, err)
 		}
 		for _, a := range l {
 			seen[a.ID] = true
 		}
 	}
-	if len(seen) != 10_000 {
-		t.Fatalf("paging saw %d of 10000 albums", len(seen))
+	if len(seen) != hugeAlbums {
+		t.Fatalf("paging saw %d of %d albums", len(seen), hugeAlbums)
 	}
 }

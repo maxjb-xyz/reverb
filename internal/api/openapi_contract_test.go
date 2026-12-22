@@ -346,7 +346,7 @@ type specEnv struct {
 func newSpecEnv(t *testing.T) *specEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(t.TempDir() + "/spec.db")
+	st, err := openStore(t.TempDir() + "/spec.db")
 	if err != nil {
 		t.Fatal(err)
 	}
