@@ -20,7 +20,7 @@ import (
 // owner user ID, and the auth service (so callers can create additional users).
 func notifTestServer(t *testing.T) (*store.Store, *Server, *notification.Service, *http.Cookie, string, *auth.Service) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/notif.db")
+	st, err := openStore(t.TempDir() + "/notif.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestListNotificationsRequiresAuth(t *testing.T) {
 // TestNotificationsNilService verifies that 503 is returned when the notification
 // service is not wired in.
 func TestNotificationsNilService(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/notif-nil.db")
+	st, err := openStore(t.TempDir() + "/notif-nil.db")
 	if err != nil {
 		t.Fatal(err)
 	}

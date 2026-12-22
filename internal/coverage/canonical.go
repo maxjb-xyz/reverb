@@ -19,15 +19,26 @@ var editionParenRe = regexp.MustCompile(`\s*\([^)]*\)\s*$`)
 // edition parentheticals stripped, so "Kid A", "Kid A (Deluxe Edition)", and
 // "Kid A (Remastered)" all hash to the same bucket.
 func groupKey(kind, name string) string {
+	return kind + "\x00" + TitleKey(name)
+}
+
+// TitleKey is a release title's identity without its edition: "Kid A" and
+// "Kid A (Deluxe Edition)" share one.
+func TitleKey(name string) string {
 	l := strings.ToLower(name)
 	for _, m := range editionMarkers {
 		if strings.Contains(l, m) {
-			// Strip the trailing paren group and re-normalize.
-			stripped := editionParenRe.ReplaceAllString(name, "")
-			return kind + "\x00" + matching.Normalize(stripped)
+			if stripped := editionParenRe.ReplaceAllString(l, ""); strings.TrimSpace(stripped) != "" {
+				l = stripped
+			}
+			break
 		}
 	}
-	return kind + "\x00" + matching.Normalize(name)
+	if k := matching.Normalize(l); k != "" {
+		return k
+	}
+	// All punctuation ("+", "÷"): the title itself, or they would all be one.
+	return strings.TrimSpace(l)
 }
 
 // editionScore counts edition markers in a title (lower = closer to standard).
@@ -70,7 +81,7 @@ func Canonicalize(albums []core.ExternalAlbum) []core.DiscographyAlbum {
 	for _, g := range groups {
 		out = append(out, core.DiscographyAlbum{
 			Source: g.best.Source, ExternalID: g.best.ExternalID, Name: g.best.Name,
-			CoverURL: g.best.CoverURL, Year: g.best.Year, Kind: g.best.Kind, TotalTracks: g.best.TotalTracks,
+			CoverURL: g.best.CoverURL, Year: g.best.Year, ReleaseDate: g.best.ReleaseDate, Kind: g.best.Kind, TotalTracks: g.best.TotalTracks,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

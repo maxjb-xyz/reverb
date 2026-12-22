@@ -6,11 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/maxjb-xyz/reverb/internal/core"
 )
 
 const (
@@ -78,12 +81,26 @@ func (c *Client) buildURL(endpoint string, params url.Values) string {
 func (c *Client) RawGet(ctx context.Context, endpoint string, params url.Values, rangeHeader string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.buildURL(endpoint, params), nil)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(endpoint, err)
 	}
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
-	return c.http.Do(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, withoutURL(endpoint, err)
+	}
+	return resp, nil
+}
+
+// withoutURL names the endpoint in place of the address, which carries the
+// login token.
+func withoutURL(endpoint string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("subsonic %s: %w", endpoint, err)
 }
 
 // GetJSON performs RawGet, decodes the subsonic-response envelope, validates the
@@ -108,7 +125,7 @@ func (c *Client) GetJSON(ctx context.Context, endpoint string, params url.Values
 	}
 	if env.Response.Status != "ok" {
 		if env.Response.Error != nil {
-			return fmt.Errorf("subsonic %s: error %d: %s", endpoint, env.Response.Error.Code, env.Response.Error.Message)
+			return &apiError{endpoint: endpoint, code: env.Response.Error.Code, message: env.Response.Error.Message}
 		}
 		return fmt.Errorf("subsonic %s: status %q", endpoint, env.Response.Status)
 	}
@@ -116,6 +133,30 @@ func (c *Client) GetJSON(ctx context.Context, endpoint string, params url.Values
 		*out = env.Response
 	}
 	return nil
+}
+
+// codeNotFound is the Subsonic error code for an unknown id.
+const codeNotFound = 70
+
+// apiError is a "failed" reply from the server.
+type apiError struct {
+	endpoint string
+	code     int
+	message  string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("subsonic %s: error %d: %s", e.endpoint, e.code, e.message)
+}
+
+// notFound marks the server's "no such id" as core.ErrLibraryItemNotFound and
+// leaves other errors as they are.
+func notFound(err error) error {
+	var ae *apiError
+	if errors.As(err, &ae) && ae.code == codeNotFound {
+		return fmt.Errorf("%w: %w", err, core.ErrLibraryItemNotFound)
+	}
+	return err
 }
 
 func (c *Client) Ping(ctx context.Context) error {

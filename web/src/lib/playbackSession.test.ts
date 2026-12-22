@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioEngine, type AudioElement } from './audioEngine'
 import {
   attachEngine,
   describeBrowser,
   handlePlaybackFrame,
   isRemote,
+  queueOnRemote,
   remotePlayerState,
   remotePositionMs,
   resetPlaybackSession,
@@ -282,5 +283,73 @@ describe('playback session', () => {
     expect(describeBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')).toBe('Chrome on Windows')
     expect(describeBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36')).toBe('Chrome on Android')
     expect(describeBrowser('')).toBe('Browser')
+  })
+})
+
+describe('queueing over the session', () => {
+  const commands = () => sent.filter((f) => f.type === 'playback.command').map((f) => f.payload)
+  const devices = (features?: string[]) => [{ id: 'phone', name: 'Pixel', kind: 'phone', ...(features ? { features } : {}) }]
+
+  it('says it understands queue batches', () => {
+    connect()
+    expect(lastOf('playback.hello')?.payload).toMatchObject({ features: ['queueBatch'] })
+  })
+
+  it('applies enqueueNext and enqueue, for one track or many', () => {
+    connect()
+    session()
+    engine.playTrackList([track('1'), track('2')], 0)
+    const cmd = (payload: unknown) => handlePlaybackFrame('playback.command', payload)
+    cmd({ action: 'enqueueNext', track: track('x') })
+    cmd({ action: 'enqueueNext', tracks: [track('y'), track('z')] })
+    cmd({ action: 'enqueue', track: track('3') })
+    cmd({ action: 'enqueue', tracks: [track('4'), track('5')] })
+    cmd({ action: 'enqueueNext' })
+    expect(engine.getState().queue.map((t) => t.id).join('')).toBe('1yzx2345')
+    expect(engine.getState().current?.id).toBe('1')
+  })
+
+  it('sends one command to a device that takes batches', () => {
+    connect()
+    session({ devices: devices(['queueBatch']), activeDeviceId: 'phone', state: remote() })
+    expect(queueOnRemote([track('x')], 'next')).toEqual({ placed: 'next', count: 1 })
+    expect(queueOnRemote([track('x'), track('y')], 'next')).toEqual({ placed: 'next', count: 2 })
+    expect(queueOnRemote([track('x'), track('y')], 'end')).toEqual({ placed: 'end', count: 2 })
+    expect(commands()).toEqual([
+      { action: 'enqueueNext', track: track('x') },
+      { action: 'enqueueNext', tracks: [track('x'), track('y')] },
+      { action: 'enqueue', tracks: [track('x'), track('y')] },
+    ])
+  })
+
+  it('sends at most what the server accepts', () => {
+    connect()
+    session({ devices: devices(['queueBatch']), activeDeviceId: 'phone', state: remote() })
+    const many = Array.from({ length: 1200 }, (_, i) => track(String(i)))
+    expect(queueOnRemote(many, 'end').count).toBe(1000)
+  })
+
+  it('gives an older build plain enqueues, a few at a time, at the end', () => {
+    vi.useFakeTimers()
+    connect()
+    session({ devices: devices(), activeDeviceId: 'phone', state: remote() })
+    const seven = ['1', '2', '3', '4', '5', '6', '7'].map((id) => track(id))
+    expect(queueOnRemote(seven, 'next')).toEqual({ placed: 'end', count: 7 })
+    expect(queueOnRemote([track('8')], 'end')).toEqual({ placed: 'end', count: 1 })
+    expect(commands()).toHaveLength(5)
+    vi.runAllTimers()
+    expect(commands()).toEqual([...seven, track('8')].map((t) => ({ action: 'enqueue', track: t })))
+    vi.useRealTimers()
+  })
+
+  it('stops sending when another device takes over', () => {
+    vi.useFakeTimers()
+    connect()
+    session({ devices: devices(), activeDeviceId: 'phone', state: remote() })
+    queueOnRemote(Array.from({ length: 12 }, (_, i) => track(String(i))), 'end')
+    session({ activeDeviceId: 'tablet', state: remote() })
+    vi.runAllTimers()
+    expect(commands()).toHaveLength(5)
+    vi.useRealTimers()
   })
 })

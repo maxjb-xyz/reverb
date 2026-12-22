@@ -86,6 +86,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		// Sockets close by themselves, but the Discord bot has no session.
+		if *b.Disabled && s.deps.Playback != nil {
+			s.deps.Playback.Disconnect(id)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -105,6 +109,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if s.deps.Playback != nil {
+		s.deps.Playback.Forget(id)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -119,6 +126,10 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 	}
 	if err := s.deps.Auth.AdminSetPassword(r.Context(), id, b.Password); err != nil {
 		if writePasswordPolicyError(w, err) {
+			return
+		}
+		if errors.Is(err, auth.ErrUserNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 			return
 		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not reset password"})

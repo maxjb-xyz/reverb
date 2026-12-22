@@ -196,6 +196,12 @@ describe('Album page', () => {
     expect(screen.getByText('Treefingers')).toBeInTheDocument()
   })
 
+  it('has a heart for the album and for its missing song', async () => {
+    await renderLoaded()
+    const hearts = screen.getAllByRole('button', { name: /^Like / }).map((b) => b.getAttribute('aria-label'))
+    expect(hearts).toEqual(['Like Kid A', 'Like Everything in Its Right Place', 'Like Kid A', 'Like Treefingers'])
+  })
+
   it('header shows "2 of 3 in library" when ownedCount < totalCount', async () => {
     await renderLoaded()
     expect(screen.getByText(/2 of 3 in library/)).toBeInTheDocument()

@@ -1,15 +1,14 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LibraryRail } from './LibraryRail'
 import { usePlayer } from '../../lib/playerStore'
 import type { Track } from '../../lib/types'
+import { fakeLibrary } from '../../test/fakeLibrary'
 
 // Mock library API hooks
 vi.mock('../../lib/libraryApi', () => ({
-  useArtists: vi.fn(),
-  useAlbums: vi.fn(),
   coverUrl: vi.fn((id: string) => `/covers/${id}`),
   createPlaylist: vi.fn(),
 }))
@@ -20,7 +19,7 @@ vi.mock('../../lib/syncedPlaylistApi', () => ({
   importPlaylist: vi.fn(),
 }))
 
-import { useArtists, useAlbums, createPlaylist } from '../../lib/libraryApi'
+import { createPlaylist } from '../../lib/libraryApi'
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
 
 const SYNCED_PLAYLISTS = [
@@ -44,12 +43,13 @@ function track(id: string): Track {
 }
 
 function renderRail(initialPath = '/') {
-  const qc = new QueryClient()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="*" element={<LibraryRail />} />
+          <Route path="/liked" element={<div data-testid="liked-page" />} />
           <Route path="/library" element={<div data-testid="library-page" />} />
           <Route path="/album/:source/:id" element={<div data-testid="album-page" />} />
           <Route path="/artist/:source/:id" element={<div data-testid="artist-page" />} />
@@ -60,10 +60,12 @@ function renderRail(initialPath = '/') {
   )
 }
 
+let lib: ReturnType<typeof fakeLibrary>
+afterEach(() => vi.unstubAllGlobals())
+
 describe('LibraryRail', () => {
   beforeEach(() => {
-    vi.mocked(useArtists).mockReturnValue({ data: ARTISTS, isLoading: false } as unknown as ReturnType<typeof useArtists>)
-    vi.mocked(useAlbums).mockReturnValue({ data: ALBUMS, isLoading: false } as unknown as ReturnType<typeof useAlbums>)
+    lib = fakeLibrary({ albums: ALBUMS, artists: ARTISTS })
     vi.mocked(useSyncedPlaylists).mockReturnValue({ data: SYNCED_PLAYLISTS, isLoading: false } as unknown as ReturnType<typeof useSyncedPlaylists>)
     vi.mocked(createPlaylist).mockResolvedValue({
       id: 'new-pl',
@@ -89,25 +91,51 @@ describe('LibraryRail', () => {
     expect(screen.getByText('Your Library')).toBeInTheDocument()
   })
 
+  it('pins Liked Songs above every list', () => {
+    renderRail()
+    fireEvent.click(screen.getByRole('button', { name: 'Albums' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Liked Songs' }))
+    expect(screen.getByTestId('liked-page')).toBeInTheDocument()
+  })
+
   it('shows Playlists chip selected by default and renders managed playlist names', () => {
     renderRail()
     expect(screen.getByText('Chill Mix')).toBeInTheDocument()
     expect(screen.getByText('Road Trip')).toBeInTheDocument()
   })
 
-  it('switching to Albums chip shows albums', () => {
+  it('switching to Albums chip shows albums', async () => {
     renderRail()
     fireEvent.click(screen.getByRole('button', { name: /albums/i }))
-    expect(screen.getByText('Dark Side')).toBeInTheDocument()
+    expect(await screen.findByText('Dark Side')).toBeInTheDocument()
     // playlists no longer visible
     expect(screen.queryByText('Chill Mix')).not.toBeInTheDocument()
   })
 
-  it('switching to Artists chip shows artists', () => {
+  it('switching to Artists chip shows artists', async () => {
     renderRail()
     fireEvent.click(screen.getByRole('button', { name: /artists/i }))
-    expect(screen.getByText('Pink Floyd')).toBeInTheDocument()
+    expect(await screen.findByText('Pink Floyd')).toBeInTheDocument()
     expect(screen.queryByText('Chill Mix')).not.toBeInTheDocument()
+  })
+
+  it('pages through every album, not only the newest', async () => {
+    lib.rows.albums = Array.from({ length: 130 }, (_, i) => ({ ...ALBUMS[0], id: `al${i}`, name: `Album ${i}` }))
+    renderRail()
+    fireEvent.click(screen.getByRole('button', { name: 'Albums' }))
+    await screen.findByText('Album 59')
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await screen.findByText('Album 119')
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await screen.findByText('Album 129')
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument()
+  })
+
+  it('says so when there are no albums', async () => {
+    lib.rows.albums = []
+    renderRail()
+    fireEvent.click(screen.getByRole('button', { name: 'Albums' }))
+    expect(await screen.findByText('No albums yet')).toBeInTheDocument()
   })
 
   it('shows skeleton rows while loading', () => {
@@ -122,15 +150,14 @@ describe('LibraryRail', () => {
     expect(screen.getByText(/no playlists/i)).toBeInTheDocument()
   })
 
-  it('highlights the currently-playing album row with text-accent and Equalizer', () => {
+  it('highlights the currently-playing album row with text-accent and Equalizer', async () => {
     // Playing a track whose albumId matches al1
     usePlayer.setState({ current: track('t1'), queue: [track('t1')], index: 0, playing: true, currentTimeMs: 0, durationMs: 200000, bufferedMs: 0, volume: 1, shuffle: false, repeat: 'off' })
-    vi.mocked(useAlbums).mockReturnValue({ data: ALBUMS, isLoading: false } as unknown as ReturnType<typeof useAlbums>)
     renderRail()
     // Switch to albums
     fireEvent.click(screen.getByRole('button', { name: /albums/i }))
     // The equalizer should be visible (eq-bar testids)
-    expect(screen.getAllByTestId('eq-bar').length).toBeGreaterThan(0)
+    expect((await screen.findAllByTestId('eq-bar')).length).toBeGreaterThan(0)
   })
 
   it('clicking the "Your Library" header navigates to /library', () => {
@@ -139,19 +166,19 @@ describe('LibraryRail', () => {
     expect(screen.getByTestId('library-page')).toBeInTheDocument()
   })
 
-  it('clicking an album row navigates to /album/:id', () => {
+  it('clicking an album row navigates to /album/:id', async () => {
     renderRail()
     fireEvent.click(screen.getByRole('button', { name: /albums/i }))
-    const albumBtn = screen.getByRole('button', { name: 'Dark Side' })
+    const albumBtn = await screen.findByRole('button', { name: 'Dark Side' })
     expect(albumBtn).toBeInTheDocument()
     fireEvent.click(albumBtn)
     expect(screen.getByTestId('album-page')).toBeInTheDocument()
   })
 
-  it('clicking an artist row navigates to /artist/:id', () => {
+  it('clicking an artist row navigates to /artist/:id', async () => {
     renderRail()
     fireEvent.click(screen.getByRole('button', { name: /artists/i }))
-    const artistBtn = screen.getByRole('button', { name: 'Pink Floyd' })
+    const artistBtn = await screen.findByRole('button', { name: 'Pink Floyd' })
     expect(artistBtn).toBeInTheDocument()
     fireEvent.click(artistBtn)
     expect(screen.getByTestId('artist-page')).toBeInTheDocument()
@@ -191,5 +218,20 @@ describe('LibraryRail', () => {
     await waitFor(() => {
       expect(screen.getByTestId('synced-playlist-page')).toBeInTheDocument()
     })
+  })
+
+  it('groups playlists shared with the user, with their owner', () => {
+    vi.mocked(useSyncedPlaylists).mockReturnValue({
+      data: [
+        { ...SYNCED_PLAYLISTS[0], role: 'viewer', ownerName: 'bea' },
+        { ...SYNCED_PLAYLISTS[1], role: 'owner', ownerName: 'me' },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useSyncedPlaylists>)
+    renderRail()
+    const shared = screen.getByRole('region', { name: 'Shared with you' })
+    expect(shared).toHaveTextContent('Chill MixBy bea · 10 tracks')
+    expect(shared).not.toHaveTextContent('Road Trip')
+    expect(screen.getByRole('button', { name: 'Road Trip' })).toHaveTextContent('Playlist · 5 tracks')
   })
 })

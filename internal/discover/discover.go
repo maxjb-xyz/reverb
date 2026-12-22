@@ -32,6 +32,7 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/engine"
+	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
@@ -543,11 +544,8 @@ func (s *Service) view(ctx context.Context, r db.DiscoverItem) Item {
 
 func (s *Service) libraryTrack(ctx context.Context, j core.DownloadJob) *core.Track {
 	if t, err := s.q.GetLibraryTrack(ctx, j.LibraryTrackID); err == nil {
-		return &core.Track{
-			ID: t.LibraryTrackID, Title: t.Title, AlbumID: t.AlbumID, Album: t.Album, ArtistID: t.ArtistID, Artist: t.Artist,
-			CoverArtID: t.CoverArtID, TrackNumber: int(t.TrackNumber), DiscNumber: int(t.DiscNumber), DurationMs: int(t.DurationMs),
-			BitRate: int(t.BitRate), Suffix: t.Suffix, ContentType: t.ContentType, ISRC: t.Isrc,
-		}
+		tr := libindex.Track(t)
+		return &tr
 	}
 	// Not indexed yet: the job knows enough to play it.
 	return &core.Track{ID: j.LibraryTrackID, Title: j.Title, Artist: j.Artist, Album: j.Album, CoverArtID: j.CoverArtID, DurationMs: j.DurationMs, ISRC: j.ISRC}

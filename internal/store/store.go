@@ -28,13 +28,22 @@ type Store struct {
 	path string
 }
 
+// dsnPragmas run on every pooled connection. WAL lets readers carry on while
+// one connection writes. synchronous=NORMAL is the level meant for WAL: a crash
+// can't corrupt the file, though a power cut can lose the last few commits.
+// busy_timeout comes first so switching to WAL waits for a busy database.
+const dsnPragmas = "?_pragma=busy_timeout(5000)" +
+	"&_pragma=journal_mode(WAL)" +
+	"&_pragma=synchronous(NORMAL)" +
+	"&_pragma=foreign_keys(1)"
+
 func Open(path string) (*Store, error) {
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
 	}
-	conn, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	conn, err := sql.Open("sqlite", path+dsnPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -105,8 +114,16 @@ func latestMigrationVersion() int64 {
 }
 
 func (s *Store) Q() *db.Queries { return s.q }
-func (s *Store) Close() error   { return s.sql.Close() }
 func (s *Store) DB() *sql.DB    { return s.sql }
+
+// Close folds the write-ahead log into the main file, then closes. SQLite does
+// this itself when the last connection goes, but at shutdown a background job
+// may still hold one. The checkpoint is best-effort: an unfinished log is
+// replayed on the next open.
+func (s *Store) Close() error {
+	_, _ = s.sql.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	return s.sql.Close()
+}
 
 // LibraryVersion returns the monotonic library_version from settings, returning
 // 1 when the key is absent or unparseable. A match_cache row is stale iff its

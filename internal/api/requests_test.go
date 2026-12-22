@@ -21,7 +21,7 @@ import (
 // / auto_approve) session cookie is returned alongside the server.
 func requestTestServer(t *testing.T, mgr DownloadManager) (*store.Store, *Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/req.db")
+	st, err := openStore(t.TempDir() + "/req.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +740,7 @@ type batchRespWithQuota struct {
 // (so tests can write settings), the server, and the owner cookie.
 func quotaTestServer(t *testing.T, mgr DownloadManager) (*store.Store, *Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/quota.db")
+	st, err := openStore(t.TempDir() + "/quota.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -993,5 +993,29 @@ func TestDownloadReqFromItemTrackKind(t *testing.T) {
 	got2 := downloadReqFromItem(itemEmpty, "user-1")
 	if got2.Granularity != core.GranularityTrack {
 		t.Fatalf("empty Kind: want Granularity=%q, got %q", core.GranularityTrack, got2.Granularity)
+	}
+}
+
+func TestRequestNeedsAnItem(t *testing.T) {
+	mgr := newFakeManager()
+	st, srv, owner := requestTestServer(t, mgr)
+	for _, body := range []string{
+		`{}`,
+		`{"source":"deezer","externalId":"1"}`,
+		`{"source":"deezer","title":"Halo"}`,
+		`{"externalId":"1","title":"Halo"}`,
+		`{"source":" ","externalId":"1","title":"Halo"}`,
+	} {
+		if rec := doReq(t, srv, owner, http.MethodPost, "/api/v1/requests", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want 400", body, rec.Code, rec.Body)
+		}
+	}
+	rec := doReq(t, srv, owner, http.MethodPost, "/api/v1/requests/batch", `{"items":[{},`+reqItem+`]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	var n int
+	if err := st.DB().QueryRow(`SELECT count(*) FROM requests`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d requests stored (err %v), want the one real one", n, err)
 	}
 }

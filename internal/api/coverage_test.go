@@ -15,7 +15,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/coverage"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeCoverage is a controllable CoverageService for handler tests.
@@ -102,7 +101,7 @@ func (f *fakeCoverage) CountLibraryArtists(context.Context) (int, error) {
 // coverageTestServer builds a Server with a fake coverage service + download manager.
 func coverageTestServer(t *testing.T, cov CoverageService, mgr DownloadManager) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +282,25 @@ func TestCoverageNilServiceReturns503(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+// Skipping the search source in setup must not take down the pages of music the
+// library already has.
+func TestLibraryDetailPagesWorkWithoutASource(t *testing.T) {
+	srv, cookie := libTestServer(t, &fakeLibrary{})
+	for path, want := range map[string]string{
+		"/api/v1/album/library/al1":          `"name":"Album"`,
+		"/api/v1/artist/library/ar1":         `"name":"Artist"`,
+		"/api/v1/artist/library/ar1/profile": `"name":"Artist"`,
+	} {
+		rec := doAuthed(t, srv, http.MethodGet, path, cookie)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: status %d, body %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := doAuthed(t, srv, http.MethodGet, "/api/v1/album/spotify/x", cookie); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("external album without a source: status %d, want 503", rec.Code)
 	}
 }
 

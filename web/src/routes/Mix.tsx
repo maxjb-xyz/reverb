@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button, ConfirmDialog, Cover, EmptyState, Icon, Skeleton } from '../components/ui'
 import { TrackRow } from '../components/ui/TrackRow'
+import { QueueMenu } from '../components/QueueMenu'
 import { PageHero, StickyHeroBar } from '../components/ui/PageHero'
 import { MixEditor } from '../components/mixes/MixEditor'
 import { coverUrl } from '../lib/libraryApi'
@@ -82,6 +83,7 @@ export default function Mix() {
                 <Icon name="shuffle" className="w-4 h-4" />
                 Shuffle
               </Button>
+              <QueueMenu name={mix.name} tracks={tracks} />
               <Button
                 onClick={() =>
                   refresh.mutate(mix.id, {

@@ -39,7 +39,8 @@ type DiscographyAlbum struct {
 	Name           string `json:"name"`
 	CoverURL       string `json:"coverUrl,omitempty"`
 	Year           int    `json:"year"`
-	Kind           string `json:"kind"` // "album" | "single"
+	ReleaseDate    string `json:"releaseDate,omitempty"` // YYYY-MM-DD, or less when the source knows no more
+	Kind           string `json:"kind"`                  // "album" | "single"
 	TotalTracks    int    `json:"totalTracks"`
 	LibraryAlbumID string `json:"libraryAlbumId,omitempty"`
 }
@@ -81,6 +82,10 @@ type AlbumDetailTrack struct {
 	// source — used by the FE to navigate to artist/album pages from synced rows.
 	ArtistExternalID string `json:"artistExternalId,omitempty"`
 	AlbumExternalID  string `json:"albumExternalId,omitempty"`
+	// AddedBy and AddedAt say who put a song in a playlist, and when (unix
+	// seconds). Unset on albums and on songs that came with an import.
+	AddedBy *PersonRef `json:"addedBy,omitempty"`
+	AddedAt int64      `json:"addedAt,omitempty"`
 }
 
 // AlbumDetail is the album-page response with per-track ownership.

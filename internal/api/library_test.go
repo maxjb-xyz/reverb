@@ -11,7 +11,6 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeLibrary implements library.LibraryAdapter (+ browse interfaces) for tests.
@@ -82,7 +81,7 @@ func (fakeLibrary) GetAlbumsBrowse(ctx context.Context, listType string, size in
 
 func libTestServer(t *testing.T, lib *fakeLibrary) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +206,7 @@ func TestCreatePlaylistHandlerRejectsEmptyName(t *testing.T) {
 
 func TestCreatePlaylistHandlerNoSyncService(t *testing.T) {
 	// When no sync service is configured (nil), handler returns 503.
-	st, err := store.Open(t.TempDir() + "/noop.db")
+	st, err := openStore(t.TempDir() + "/noop.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +229,7 @@ func TestCreatePlaylistHandlerNoSyncService(t *testing.T) {
 }
 
 func TestPlaylistMutationsReturn503WhenNoLibrary(t *testing.T) {
-	st, _ := store.Open(t.TempDir() + "/np.db")
+	st, _ := openStore(t.TempDir() + "/np.db")
 	t.Cleanup(func() { st.Close() })
 	_ = st.Migrate()
 	authSvc, tok := seededAuthToken(t, st)
@@ -246,7 +245,7 @@ func TestPlaylistMutationsReturn503WhenNoLibrary(t *testing.T) {
 }
 
 func TestLibraryNilAdapterReturns503(t *testing.T) {
-	st, _ := store.Open(t.TempDir() + "/n.db")
+	st, _ := openStore(t.TempDir() + "/n.db")
 	t.Cleanup(func() { st.Close() })
 	_ = st.Migrate()
 	authSvc, tok := seededAuthToken(t, st)

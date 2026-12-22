@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"github.com/maxjb-xyz/reverb/internal/analysis"
 	"net/http"
 	"os"
@@ -19,12 +18,15 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/dj"
 	"github.com/maxjb-xyz/reverb/internal/engine"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/follow"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 	"github.com/maxjb-xyz/reverb/internal/notification"
 	"github.com/maxjb-xyz/reverb/internal/play"
 	"github.com/maxjb-xyz/reverb/internal/playback"
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/request"
 	"github.com/maxjb-xyz/reverb/internal/resolver"
@@ -32,6 +34,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/search"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 	"github.com/maxjb-xyz/reverb/internal/taste"
+	"github.com/maxjb-xyz/reverb/internal/transcode"
 )
 
 // Streamer is the subset of *search.Aggregator the SSE handler needs.
@@ -40,9 +43,11 @@ type Streamer interface {
 	Stream(ctx context.Context, q string, t core.EntityType) <-chan search.Envelope
 }
 
-// EventSubscriber is the EventBus slice the WS handler needs.
+// EventSubscriber is the EventBus slice the API needs: the WebSocket listens, and
+// playlist handlers announce changes.
 type EventSubscriber interface {
 	Subscribe(topic string) (<-chan events.Event, func())
+	Publish(ev events.Event)
 }
 
 // DownloadManager is the subset of *download.Manager the API needs. Stop is used
@@ -61,16 +66,11 @@ type DownloadManager interface {
 	Stop()
 }
 
-// PlaylistOwnerStore is the persistence slice the playlist-ownership checks need.
-// *db.Queries (from store.Store.Q()) satisfies it directly. It is intentionally
-// separate from the playlistsync.Service (which the background scheduler also
-// drives, and which must stay owner-agnostic): owner scoping lives ONLY in the
-// API handlers. When nil, ownership scoping is disabled (legacy/test fallback).
-type PlaylistOwnerStore interface {
-	ListSyncedPlaylistsCountForOwner(ctx context.Context, ownerUserID sql.NullString) ([]db.ListSyncedPlaylistsCountForOwnerRow, error)
-	GetSyncedPlaylistOwner(ctx context.Context, id string) (sql.NullString, error)
-	SetSyncedPlaylistOwner(ctx context.Context, arg db.SetSyncedPlaylistOwnerParams) error
-}
+// PlaylistOwnerStore is the persistence slice the playlist access checks need.
+// *db.Queries (from store.Store.Q()) satisfies it directly. Who may do what is
+// decided ONLY in the API handlers: playlistsync.Service, which the background
+// scheduler also drives, doesn't check. When nil, only admins get in.
+type PlaylistOwnerStore = playlistshare.Store
 
 // AdapterStore is the persistence slice the adapter + settings handlers need.
 // *db.Queries (from store.Store.Q()) satisfies it directly.
@@ -119,9 +119,8 @@ type Deps struct {
 	Sync             SyncService
 	Events           EventSubscriber
 	Adapters         AdapterStore
-	// PlaylistOwner backs the playlist-ownership checks in the API handlers.
-	// When nil, ownership scoping is disabled (handlers fall back to unscoped
-	// behavior) — used by handler tests that authenticate as the admin owner.
+	// PlaylistOwner backs the playlist access checks in the API handlers. When
+	// nil, playlists are closed to everyone.
 	PlaylistOwner PlaylistOwnerStore
 	ConfigDirty   ConfigDirty
 	Reload        ServiceReloader
@@ -174,6 +173,9 @@ type Deps struct {
 	// and serves per-user taste profiles. Nil in tests/legacy wiring — listen
 	// and feedback endpoints answer 503 and signal hooks are skipped.
 	Taste *taste.Service
+	// Likes stores what each user liked. Nil in tests/legacy wiring — its
+	// endpoints answer 503.
+	Likes *likes.Service
 	// LibIndex is the recommendation engine's library index and artist-
 	// similarity map. Nil in tests/legacy wiring — its endpoints answer 503.
 	LibIndex *libindex.Service
@@ -186,6 +188,10 @@ type Deps struct {
 	// Discover serves Discover Weekly. Nil in tests/legacy wiring — its
 	// endpoints answer 503.
 	Discover *discover.Service
+
+	// Follow serves followed artists and their new releases. Nil in tests and
+	// legacy wiring: its routes answer 503.
+	Follow *follow.Service
 	// Playback holds each account's listening session and its devices (the
 	// Spotify Connect-style device picker). Nil turns the WebSocket's
 	// playback frames off.
@@ -194,6 +200,9 @@ type Deps struct {
 	// accounts to Reverb accounts. Nil turns the endpoints off.
 	Discord      DiscordBot
 	DiscordLinks *discord.Links
+	// Transcode makes and caches lower-quality copies for /stream. Nil sends
+	// the original at every quality.
+	Transcode *transcode.Service
 }
 
 type Server struct {
@@ -207,6 +216,12 @@ type Server struct {
 	djSayLimiter *rateLimiter
 	// djLineLimiter throttles DJ line writing per user.
 	djLineLimiter *rateLimiter
+	// signer makes and checks signed media links.
+	signer *mediaSigner
+	// shares decides who may do what with a playlist. Nil without a store.
+	shares *playlistshare.Service
+	// wsRecheckEvery is how often an open WebSocket's session is checked.
+	wsRecheckEvery time.Duration
 
 	// live holds the currently active services. Handlers read them through the
 	// getters under the RLock; reload swaps them under the write lock so adapter
@@ -231,6 +246,11 @@ func NewServer(deps Deps) *Server {
 	s.authLimiter = newRateLimiter(10, time.Minute, nil)
 	s.djSayLimiter = newRateLimiter(djSayPerMinute, time.Minute, nil)
 	s.djLineLimiter = newRateLimiter(djLinePerMinute, time.Minute, nil)
+	s.wsRecheckEvery = wsRecheckEvery
+	if deps.PlaylistOwner != nil {
+		s.shares = playlistshare.New(deps.PlaylistOwner, deps.Events)
+	}
+	s.signer = &mediaSigner{store: deps.Adapters, now: time.Now}
 	s.live.library = deps.Library
 	s.live.search = deps.SearchAggregator
 	s.live.coverage = deps.Coverage
@@ -292,6 +312,7 @@ func (s *Server) Handler() http.Handler { return s.router }
 func (s *Server) routes() {
 	s.router.Use(middleware.Recoverer)
 	s.router.Use(s.securityHeaders)
+	s.router.Use(compress)
 
 	s.router.Route("/api/v1", func(r chi.Router) {
 		// Reject cross-origin state-changing requests (defense-in-depth over the
@@ -314,6 +335,15 @@ func (s *Server) routes() {
 			ar.Post("/auth/signup", s.handleSignup)
 		})
 
+		// media: a session or a signed link. Nothing else may accept a link.
+		r.Group(func(sr chi.Router) {
+			sr.Use(s.requireAuthOrSignature)
+			sr.Get("/stream/{id}", s.handleStream)
+			sr.Head("/stream/{id}", s.handleStream)
+			sr.Get("/cover/{id}", s.handleCover)
+			sr.Head("/cover/{id}", s.handleCover)
+		})
+
 		// protected
 		r.Group(func(pr chi.Router) {
 			pr.Use(s.requireAuth)
@@ -321,29 +351,37 @@ func (s *Server) routes() {
 			pr.Patch("/account/profile", s.handleChangeUsername)
 			pr.Post("/account/password", s.handleChangePassword)
 			pr.Post("/account/logout-all", s.handleLogoutAll)
+			pr.Get("/account/sessions", s.handleListSessions)
+			pr.Delete("/account/sessions/{id}", s.handleDeleteSession)
 			pr.Get("/me", s.handleMe)
 			pr.Get("/config/pending-restart", s.handlePendingRestart)
 			pr.Get("/library/status", s.handleLibraryStatus)
 			pr.Get("/library/search", s.handleLibrarySearch)
+			pr.Get("/library/changes", s.handleLibraryChanges)
 			pr.Get("/library/artists", s.handleLibraryArtists)
 			pr.Get("/library/artist/{id}", s.handleLibraryArtist)
 			pr.Get("/library/album/{id}", s.handleLibraryAlbum)
 			pr.Get("/library/albums", s.handleLibraryAlbums)
+			pr.Get("/library/tracks", s.handleLibraryTracks)
+			pr.Get("/library/genres", s.handleLibraryGenres)
+			pr.Get("/library/decades", s.handleLibraryDecades)
+			pr.Get("/library/moods", s.handleLibraryMoods)
 			pr.Get("/library/track/{id}/peaks", s.handleTrackPeaks)
 			pr.Get("/library/track/{id}/lyrics", s.handleTrackLyrics)
 			pr.Get("/collection", s.handleCollection)
-			pr.Get("/stream/{id}", s.handleStream)
-			pr.Get("/cover/{id}", s.handleCover)
+			pr.Post("/media/sign", s.handleSignMedia)
 			pr.Get("/search/everywhere", s.handleEverywhere)
 			pr.Get("/artist/{source}/{id}", s.handleArtistDetail)
 			pr.Get("/artist/{source}/{id}/profile", s.handleArtistProfile)
 			pr.Get("/artist/{source}/{id}/coverage", s.handleArtistCoverage)
 			pr.Get("/album/{source}/{id}", s.handleAlbumDetail)
-			// playlist READS stay on plain auth (ownership is enforced in-handler).
+			// playlist READS stay on plain auth (access is enforced in-handler), and
+			// so does leaving one: it needs no capability to get out.
 			pr.Get("/playlists", s.handleListSyncedPlaylists)
 			pr.Get("/playlists/external/{source}/{id}", s.handleExternalPlaylistPreview)
 			pr.Get("/playlists/{id}", s.handleSyncedPlaylistDetail)
 			pr.Get("/playlists/{id}/cover", s.handleServePlaylistCover)
+			pr.Post("/playlists/{id}/leave", s.handleLeavePlaylist)
 			// download queue READS stay on plain auth; the mutating controls
 			// (pause/resume/clear/cancel/retry) are gated below — the queue is a
 			// single global resource, so any authenticated user must not be able to
@@ -354,6 +392,8 @@ func (s *Server) routes() {
 			pr.Get("/notifications", s.handleListNotifications)
 			pr.Post("/notifications/read", s.handleMarkNotificationsRead)
 			pr.Post("/plays", s.handlePlay)
+			pr.Get("/settings/appearance", s.handleGetAppearance)
+			pr.Post("/plays/batch", s.handlePlaysBatch)
 			pr.Patch("/plays/{id}", s.handleUpdatePlay)
 			pr.Delete("/plays/{id}", s.handleDeletePlay)
 			// scrobbling
@@ -381,10 +421,15 @@ func (s *Server) routes() {
 			pr.Post("/dj/say", s.handleDJSay)
 			pr.Get("/dj/clips/{id}", s.handleDJClip)
 			pr.Post("/listens", s.handleListen)
+			pr.Post("/listens/batch", s.handleListensBatch)
 			pr.Get("/taste/profile", s.handleTasteProfile)
 			pr.Get("/taste/feedback", s.handleListTasteFeedback)
 			pr.Put("/taste/feedback", s.handleSetTasteFeedback)
 			pr.Delete("/taste/feedback/{kind}/{key}", s.handleClearTasteFeedback)
+			pr.Get("/likes", s.handleListLikes)
+			pr.Put("/likes", s.handleLike)
+			pr.Post("/likes/lookup", s.handleLookupLikes)
+			pr.Delete("/likes/{kind}/{key}", s.handleUnlike)
 			pr.Get("/artists/similar", s.handleSimilarArtists)
 			pr.Post("/engine/next", s.handleEngineNext)
 			pr.Get("/engine/stations", s.handleEngineStations)
@@ -400,6 +445,13 @@ func (s *Server) routes() {
 			pr.Post("/discover/regenerate", s.handleRegenerateDiscover)
 			pr.Get("/discover/prefs", s.handleGetDiscoverPrefs)
 			pr.Put("/discover/prefs", s.handlePutDiscoverPrefs)
+			pr.Get("/following", s.handleListFollowing)
+			pr.Post("/following", s.handleFollow)
+			pr.Delete("/following/{id}", s.handleUnfollow)
+			pr.Get("/following/status", s.handleFollowStatus)
+			pr.Get("/following/releases", s.handleFollowReleases)
+			pr.Get("/following/prefs", s.handleGetFollowPrefs)
+			pr.Put("/following/prefs", s.handlePutFollowPrefs)
 
 			// manage library & integrations: adapter CRUD + server settings.
 			pr.Group(func(mr chi.Router) {
@@ -456,6 +508,11 @@ func (s *Server) routes() {
 				cr.Delete("/playlists/{id}/tracks", s.handleRemoveSyncedTrack)
 				cr.Post("/playlists/{id}/cover", s.handleUploadPlaylistCover)
 				cr.Put("/playlists/{id}/tracks/order", s.handleReorderSyncedTracks)
+				cr.Post("/playlists/{id}/copy", s.handleCopyPlaylist)
+				cr.Get("/playlists/{id}/sharing", s.handleGetPlaylistSharing)
+				cr.Put("/playlists/{id}/sharing", s.handlePutPlaylistSharing)
+				// Only people who can have a playlist to share get the names.
+				cr.Get("/people", s.handlePeople)
 			})
 
 			// request music: create/list own/cancel/batch.

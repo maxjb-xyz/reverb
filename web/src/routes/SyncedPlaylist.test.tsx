@@ -6,6 +6,7 @@ import SyncedPlaylist from './SyncedPlaylist'
 import { makeTrack } from '../test/factories'
 import type { SyncedPlaylistDetail, AlbumDetailTrack, Track } from '../lib/types'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
+import { api } from '../lib/api'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 
@@ -27,6 +28,12 @@ vi.mock('../lib/playerStore', () => ({
     selector(mockSyncedPlayerState),
 }))
 
+const mockPlayNext = vi.fn()
+vi.mock('../lib/queueActions', () => ({
+  playNext: (...args: unknown[]) => mockPlayNext(...args),
+  addToQueue: vi.fn(),
+}))
+
 // ── syncedPlaylistApi mocks ────────────────────────────────────────────────────
 const mockUseSyncedPlaylist = vi.fn()
 const mockSyncNow = vi.fn().mockResolvedValue({})
@@ -37,6 +44,8 @@ const mockRemoveSyncedTrack = vi.fn().mockResolvedValue({})
 const mockUploadPlaylistCover = vi.fn().mockResolvedValue({})
 const mockReorderSyncedTracks = vi.fn().mockResolvedValue({})
 const mockRenameSyncedPlaylist = vi.fn().mockResolvedValue({})
+const mockCopyPlaylist = vi.fn()
+const mockLeavePlaylist = vi.fn()
 
 vi.mock('../lib/syncedPlaylistApi', () => ({
   useSyncedPlaylist: (...args: unknown[]) => mockUseSyncedPlaylist(...args),
@@ -48,6 +57,11 @@ vi.mock('../lib/syncedPlaylistApi', () => ({
   uploadPlaylistCover: (...args: unknown[]) => mockUploadPlaylistCover(...args),
   reorderSyncedTracks: (...args: unknown[]) => mockReorderSyncedTracks(...args),
   renameSyncedPlaylist: (...args: unknown[]) => mockRenameSyncedPlaylist(...args),
+  copyPlaylist: (...args: unknown[]) => mockCopyPlaylist(...args),
+  leavePlaylist: (...args: unknown[]) => mockLeavePlaylist(...args),
+  usePlaylistSharing: () => ({ data: { everyone: false, members: [] }, isError: false }),
+  usePeople: () => ({ data: [], isLoading: false, isError: false }),
+  updatePlaylistSharing: vi.fn(),
 }))
 
 // ── DownloadAction mock (avoids adapter fetch noise) ──────────────────────────
@@ -445,12 +459,24 @@ describe('SyncedPlaylist page', () => {
   // ── Schedule settings ──────────────────────────────────────────────────────
 
   it('opening "…" menu shows schedule settings + Remove', async () => {
+    setCaps(['auto_approve'])
     await renderLoaded()
     fireEvent.click(screen.getByRole('button', { name: /more options/i }))
     expect(screen.getByRole('switch', { name: 'Auto-sync' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /sync interval/i })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: /auto-download missing/i })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument()
+  })
+
+  it('queues the owned tracks from the "…" menu', async () => {
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Play next' }))
+    expect(mockPlayNext).toHaveBeenCalledTimes(1)
+    const queued = mockPlayNext.mock.calls[0][0] as Track[]
+    expect(queued.length).toBeGreaterThan(0)
+    expect(queued.every((t) => t.id)).toBe(true)
+    expect(screen.queryByRole('menuitem', { name: 'Play next' })).toBeNull()
   })
 
   it('toggling Auto-sync calls updateSyncSettings', async () => {
@@ -481,7 +507,15 @@ describe('SyncedPlaylist page', () => {
     })
   })
 
+  it('hides Auto-download from someone who may not download', async () => {
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    expect(screen.getByRole('switch', { name: 'Auto-sync' })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /auto-download missing/i })).toBeNull()
+  })
+
   it('toggling Auto-download calls updateSyncSettings', async () => {
+    setCaps(['auto_approve'])
     await renderLoaded()
     fireEvent.click(screen.getByRole('button', { name: /more options/i }))
     await act(async () => {
@@ -776,6 +810,138 @@ describe('SyncedPlaylist page', () => {
     })
   })
 
+  // ── Sharing ─────────────────────────────────────────────────────────────────
+
+  describe('sharing', () => {
+    const own = { ownerId: 'u1', ownerName: 'ann', role: 'owner', visibility: 'private', canEdit: true, canManage: true } as const
+    const collaborator = { ownerId: 'u2', ownerName: 'bea', role: 'collaborator', visibility: 'people', canEdit: true, canManage: false } as const
+    const viewer = { ...collaborator, role: 'viewer', canEdit: false } as const
+
+    async function open(sharing: Partial<SyncedPlaylistDetail>) {
+      setCaps(['can_create_playlists', 'auto_approve'])
+      mockUseSyncedPlaylist.mockReturnValue({
+        data: { ...mockDetail, mode: 'once', ...sharing }, isLoading: false, isError: false,
+      })
+      const view = wrapper(<SyncedPlaylist />)
+      await screen.findByRole('heading', { name: 'Test Synced Playlist' })
+      return view
+    }
+    const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    const item = (name: string) => screen.queryByRole('menuitem', { name })
+
+    it('gives the owner everything', async () => {
+      await open(own)
+      expect(screen.getByLabelText('Change cover')).toBeInTheDocument()
+      expect(screen.getAllByLabelText(/drag to reorder/i)).toHaveLength(3)
+      openMenu()
+      expect(item('Share')).toBeInTheDocument()
+      expect(item('Make a copy')).toBeInTheDocument()
+      expect(item('Remove')).toBeInTheDocument()
+      expect(item('Leave playlist')).toBeNull()
+      fireEvent.click(item('Share')!)
+      expect(await screen.findByRole('dialog', { name: 'Share "Test Synced Playlist"' })).toBeInTheDocument()
+    })
+
+    it('lets a collaborator change songs only', async () => {
+      await open(collaborator)
+      expect(screen.getByText(/By bea/)).toBeInTheDocument()
+      expect(screen.getByText(/Shared with you/)).toBeInTheDocument()
+      expect(screen.getAllByLabelText(/drag to reorder/i)).toHaveLength(3)
+      expect(screen.getByLabelText('Remove Owned One from playlist')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Change cover')).toBeNull()
+      fireEvent.click(screen.getByRole('heading', { name: 'Test Synced Playlist' }))
+      expect(screen.queryByRole('textbox', { name: 'Playlist name' })).toBeNull()
+      openMenu()
+      expect(item('Share')).toBeNull()
+      expect(item('Remove')).toBeNull()
+      expect(item('Leave playlist')).toBeInTheDocument()
+    })
+
+    it('lets a viewer only play and copy', async () => {
+      await open(viewer)
+      expect(screen.queryByLabelText(/drag to reorder/i)).toBeNull()
+      expect(screen.queryByLabelText('Remove Owned One from playlist')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Play Test Synced Playlist' })).toBeEnabled()
+      mockCopyPlaylist.mockResolvedValue({ id: 'copy1' })
+      openMenu()
+      await act(async () => { fireEvent.click(item('Make a copy')!) })
+      expect(mockCopyPlaylist).toHaveBeenCalledWith('sp1')
+      expect(mockNavigate).toHaveBeenCalledWith('/playlist/copy1')
+    })
+
+    it('hides sync controls from people who do not own a synced playlist', async () => {
+      await open({ ...viewer, mode: 'synced' })
+      expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+      openMenu()
+      expect(screen.queryByRole('switch', { name: 'Auto-sync' })).toBeNull()
+    })
+
+    it('offers no way out of a playlist everyone can see', async () => {
+      await open({ ...viewer, visibility: 'everyone' })
+      openMenu()
+      expect(item('Leave playlist')).toBeNull()
+    })
+
+    it('asks before leaving, and says so when it fails', async () => {
+      await open(collaborator)
+      const leave = async () => {
+        openMenu()
+        fireEvent.click(item('Leave playlist')!)
+        await act(async () => {
+          fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Leave' }))
+        })
+      }
+      mockLeavePlaylist.mockRejectedValueOnce(new Error('no'))
+      const push = vi.spyOn(useToastStore.getState(), 'push')
+      await leave()
+      expect(push).toHaveBeenCalledWith("Couldn't leave this playlist", 'error')
+      expect(mockNavigate).not.toHaveBeenCalledWith('/library')
+      mockLeavePlaylist.mockResolvedValueOnce({})
+      await leave()
+      expect(mockNavigate).toHaveBeenCalledWith('/library')
+    })
+
+    it('says who added a song, once the playlist is shared', async () => {
+      const tracks = [{ ...ownedRow1, addedBy: { id: 'u3', username: 'cat' }, addedAt: 5 }, ownedRow2, { ...missingRow, addedBy: { id: 'u4', username: 'dan' } }]
+      const { unmount } = await open({ ...collaborator, tracks })
+      expect(screen.getByText('Added by cat')).toBeInTheDocument()
+      expect(screen.getByText('Added by dan')).toBeInTheDocument()
+      expect(screen.getAllByText(/Added by/)).toHaveLength(2)
+      unmount()
+      await open({ ...own, tracks })
+      expect(screen.queryByText(/Added by/)).toBeNull()
+    })
+
+    it('drops a local reorder when someone else changes the songs', async () => {
+      setCaps(['can_create_playlists'])
+      const show = (tracks: AlbumDetailTrack[]) =>
+        mockUseSyncedPlaylist.mockReturnValue({ data: { ...mockDetail, ...collaborator, mode: 'once', tracks }, isLoading: false, isError: false })
+      show([ownedRow1, ownedRow2, missingRow])
+      const qc = new QueryClient()
+      const ui = () => (
+        <QueryClientProvider client={qc}><MemoryRouter><SyncedPlaylist /></MemoryRouter></QueryClientProvider>
+      )
+      const { rerender } = render(ui())
+      const rows = document.querySelectorAll('[draggable="true"]')
+      act(() => { fireEvent.dragStart(rows[0]) })
+      act(() => { fireEvent.dragOver(rows[2]) })
+      show([ownedRow2])
+      rerender(ui())
+      expect(document.querySelectorAll('[draggable="true"]')).toHaveLength(1)
+      expect(screen.getByText('Owned Two')).toBeInTheDocument()
+    })
+  })
+
+  it('a song that is not in the library has a heart', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({})
+    await renderLoaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Like Missing Track' }))
+    expect(put).toHaveBeenCalledWith('/likes', expect.objectContaining({
+      kind: 'track', source: 'spotify', externalId: 'e3', title: 'Missing Track', artist: 'Artist C',
+    }))
+    put.mockRestore()
+  })
+
   // ── Drag reorder ──────────────────────────────────────────────────────────────
 
   describe('drag reorder', () => {
@@ -846,6 +1012,28 @@ describe('SyncedPlaylist page', () => {
         { source: 'spotify', externalId: 'e1' },
         { source: 'spotify', externalId: 'e3' },
       ])
+    })
+
+    it('moves a song up and down from the menu of its grip', async () => {
+      await renderOnce()
+      const order = () => mockReorderSyncedTracks.mock.lastCall?.[1].map((t: { externalId: string }) => t.externalId)
+      const openMenu = (title: string) => {
+        const grip = screen.getByRole('button', { name: `Move ${title}, or drag to reorder` })
+        fireEvent.keyDown(grip, { key: 'Enter' })
+        return grip
+      }
+
+      openMenu('Missing Track')
+      expect(screen.getByRole('menuitem', { name: 'Move down' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' })) })
+      expect(order()).toEqual(['e1', 'e3', 'e2'])
+
+      // A second move goes on from the order on screen, and focus stays on the grip.
+      const grip = openMenu('Owned One')
+      expect(screen.getByRole('menuitem', { name: 'Move up' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' })) })
+      expect(order()).toEqual(['e3', 'e1', 'e2'])
+      expect(grip).toHaveFocus()
     })
 
     it('mode=once: failed reorder refetches server state', async () => {

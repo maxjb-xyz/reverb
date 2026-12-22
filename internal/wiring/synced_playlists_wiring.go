@@ -10,6 +10,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/download"
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/matching"
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/playlistsync"
 	"github.com/maxjb-xyz/reverb/internal/search"
 	"github.com/maxjb-xyz/reverb/internal/search/spotify"
@@ -46,43 +47,40 @@ func rowToSync(r db.SyncedPlaylist) playlistsync.SyncedRow {
 		LastSyncedAt:    r.LastSyncedAt,
 		CreatedAt:       r.CreatedAt,
 		Mode:            r.Mode,
+		OwnerID:         r.OwnerUserID.String,
+		Revision:        r.Revision,
 	}
 }
 
-// Upsert inserts the playlist, or updates name/cover/tracks on a
-// (source, external_id) conflict. To make re-import idempotent end-to-end it
-// first looks up any existing row by (source, external_id) and reuses its id —
-// the generated id from p.ID is only used for a genuinely new row, so the
-// caller always gets back the canonical (existing) id on conflict.
-func (s *syncStore) Upsert(ctx context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (string, error) {
-	id := p.ID
-	existing, err := s.q.GetSyncedPlaylistBySource(ctx, db.GetSyncedPlaylistBySourceParams{
-		Source:     p.Source,
-		ExternalID: p.ExternalID,
-	})
-	if err == nil {
-		id = existing.ID
-	} else if err != sql.ErrNoRows {
-		return "", err
-	}
+// Create implements playlistsync.Store. Whether the owner already has the
+// playlist is checked inside the insert, so importing twice at once can't make two.
+func (s *syncStore) Create(ctx context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (string, bool, error) {
 	mode := p.Mode
 	if mode == "" {
 		mode = "synced"
 	}
-	row, err := s.q.UpsertSyncedPlaylist(ctx, db.UpsertSyncedPlaylistParams{
-		ID:         id,
-		Source:     p.Source,
-		ExternalID: p.ExternalID,
-		Name:       p.Name,
-		CoverUrl:   p.CoverURL,
-		TracksJson: tracksJSON,
-		Mode:       mode,
-		CreatedAt:  createdAt,
+	owner := sql.NullString{String: p.OwnerID, Valid: p.OwnerID != ""}
+	n, err := s.q.CreateSyncedPlaylist(ctx, db.CreateSyncedPlaylistParams{
+		ID:          p.ID,
+		Source:      p.Source,
+		ExternalID:  p.ExternalID,
+		Name:        p.Name,
+		CoverUrl:    p.CoverURL,
+		TracksJson:  tracksJSON,
+		Mode:        mode,
+		CreatedAt:   createdAt,
+		OwnerUserID: owner,
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return row.ID, nil
+	if n > 0 {
+		return p.ID, true, nil
+	}
+	id, err := s.q.FindImportedPlaylist(ctx, db.FindImportedPlaylistParams{
+		Source: p.Source, ExternalID: p.ExternalID, OwnerUserID: owner,
+	})
+	return id, false, err
 }
 
 func (s *syncStore) Get(ctx context.Context, id string) (playlistsync.SyncedRow, error) {
@@ -135,14 +133,42 @@ func (s *syncStore) ListDue(ctx context.Context, now int64) ([]playlistsync.Sync
 	return out, nil
 }
 
-func (s *syncStore) UpdateTracks(ctx context.Context, id, name, coverURL, tracksJSON string, lastSyncedAt int64) error {
-	return s.q.UpdateSyncedPlaylistTracks(ctx, db.UpdateSyncedPlaylistTracksParams{
+func (s *syncStore) SaveTracks(ctx context.Context, id string, revision int64, tracksJSON string, lastSyncedAt int64) (bool, error) {
+	n, err := s.q.SavePlaylistTracks(ctx, db.SavePlaylistTracksParams{
+		TracksJson:   tracksJSON,
+		LastSyncedAt: lastSyncedAt,
+		ID:           id,
+		Revision:     revision,
+	})
+	return n > 0, err
+}
+
+func (s *syncStore) SaveFromSource(ctx context.Context, id string, revision int64, name, coverURL, tracksJSON string, lastSyncedAt int64) (bool, error) {
+	n, err := s.q.SavePlaylistFromSource(ctx, db.SavePlaylistFromSourceParams{
 		Name:         name,
 		CoverUrl:     coverURL,
 		TracksJson:   tracksJSON,
 		LastSyncedAt: lastSyncedAt,
 		ID:           id,
+		Revision:     revision,
 	})
+	return n > 0, err
+}
+
+func (s *syncStore) SetName(ctx context.Context, id, name string) error {
+	return found(s.q.RenamePlaylist(ctx, db.RenamePlaylistParams{Name: name, ID: id}))
+}
+
+func (s *syncStore) SetCover(ctx context.Context, id, coverURL string) error {
+	return found(s.q.SetPlaylistCover(ctx, db.SetPlaylistCoverParams{CoverUrl: coverURL, ID: id}))
+}
+
+// found turns "no row changed" into ErrNotFound.
+func found(n int64, err error) error {
+	if err == nil && n == 0 {
+		return playlistsync.ErrNotFound
+	}
+	return err
 }
 
 func (s *syncStore) UpdateSettings(ctx context.Context, id string, enabled bool, intervalSec int, autoDownload bool) error {
@@ -225,6 +251,11 @@ func (b *Builder) BuildSyncService(
 	svc := playlistsync.NewService(src, matcher, mgr, store, lib, nowUnix, uuid.NewString, syncResolve)
 	svc.WithLibraryReader(lib)
 	svc.WithSettingsStore(settings)
+	svc.WithDownloadCheck(b.mayDownload)
+	shares := playlistshare.New(b.queries, b.bus)
+	svc.WithSyncedHook(func(ctx context.Context, id string) {
+		shares.Changed(ctx, id, playlistshare.ChangeSongs)
+	})
 	// Task 5: wire the canonical minter so AddTrack mints stable catalog ids for
 	// library-source tracks at persist time. Nil-safe: WithCanonicalMinter skips
 	// minting when nil. The minter is set via builder.SetCanonicalMinter before Build.

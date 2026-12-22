@@ -17,6 +17,7 @@ vi.mock('../lib/toastStore', () => ({
   useToastStore: (sel: (s: { push: typeof push }) => unknown) => sel({ push }),
 }))
 
+import { useLikes } from '../lib/likesStore'
 import { NotForMeMenu } from './NotForMeMenu'
 
 const track: Track = {
@@ -49,6 +50,7 @@ describe('NotForMeMenu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Not this song/ }))
     await waitFor(() => expect(next).toHaveBeenCalled())
     expect(hideTrack).toHaveBeenCalledWith(track)
+    expect(useLikes.getState().liked['track:library:lib-1']).toBeNull() // the like went with it
     expect(push).toHaveBeenCalledWith(expect.stringContaining('Song 2'), 'success')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })

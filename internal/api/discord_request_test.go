@@ -10,11 +10,10 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/request"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func TestDiscordRequestUsesTheUsersRole(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/dr.db")
+	st, err := openStore(t.TempDir() + "/dr.db")
 	if err != nil {
 		t.Fatal(err)
 	}

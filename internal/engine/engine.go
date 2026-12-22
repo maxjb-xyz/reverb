@@ -301,17 +301,13 @@ func candID(c *Candidate) string {
 }
 
 func owned(t db.LibraryTrack, base float64, r Reason) Candidate {
-	tr := &core.Track{
-		ID: t.LibraryTrackID, Title: t.Title, AlbumID: t.AlbumID, Album: t.Album, ArtistID: t.ArtistID,
-		Artist: t.Artist, CoverArtID: t.CoverArtID, TrackNumber: int(t.TrackNumber), DiscNumber: int(t.DiscNumber),
-		DurationMs: int(t.DurationMs), BitRate: int(t.BitRate), Suffix: t.Suffix, ContentType: t.ContentType, ISRC: t.Isrc,
-	}
+	tr := libindex.Track(t)
 	album := t.AlbumID
 	if album == "" {
 		album = matching.Normalize(t.Album)
 	}
 	return Candidate{
-		Owned: true, Track: tr, Year: int(t.Year), Genres: t.Genres, Reason: r,
+		Owned: true, Track: &tr, Year: int(t.Year), Genres: t.Genres, Reason: r,
 		artistKey: t.ArtistKey, albumKey: t.ArtistKey + "\x1f" + album, base: base,
 	}
 }

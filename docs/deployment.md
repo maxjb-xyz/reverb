@@ -168,7 +168,15 @@ In the default `docker-compose.yml` setup the database does **not** live in a ho
 - Your `./music` folder — holds the downloaded audio (managed by your library
   server).
 
-**Named volume (default):** copy the DB out of the volume. A cold copy is simplest:
+**Stop Reverb before you copy the file.** SQLite runs in WAL mode: while Reverb is
+running, the newest changes sit in `reverb.db-wal` (with an index in
+`reverb.db-shm`), so copying `reverb.db` from a running container (including with
+`docker cp`) can give you an old or broken database. A clean stop folds everything
+back into `reverb.db`, which is then the only file you need. If the container was
+killed or crashed and `reverb.db-wal` is still there, start and stop Reverb once,
+or copy all three files together.
+
+**Named volume (default):** copy the DB out of the volume:
 
 ```bash
 docker compose stop reverb
@@ -178,14 +186,28 @@ docker compose start reverb
 ```
 
 (The volume is `<project>_reverb-data` — `reverb_reverb-data` when the compose
-directory is `reverb`; run `docker volume ls` to confirm.) You can also
-`docker cp reverb:/data/reverb.db ./reverb-$(date +%F).db` against a running
-container, though a stopped-container copy is safest for SQLite.
+directory is `reverb`; run `docker volume ls` to confirm.)
+
+**Without stopping Reverb:** let SQLite write the copy. It is complete and is a
+single file:
+
+```bash
+docker compose exec reverb python3 -c \
+  "import sqlite3; sqlite3.connect('/data/reverb.db').execute(\"VACUUM INTO '/data/backup.db'\")"
+docker compose cp reverb:/data/backup.db ./reverb-$(date +%F).db
+docker compose exec reverb rm /data/backup.db
+```
+
+**Restoring:** stop Reverb, delete any `reverb.db-wal` and `reverb.db-shm`, put the
+backup in place as `reverb.db` (owned by uid 1000), and start Reverb. Leftover
+`-wal` and `-shm` files belong to the old database. The same goes for the
+`reverb.db.pre-migrate-v*.bak` files Reverb writes before an upgrade.
 
 **Bind-mount alternative:** if you changed `docker-compose.yml` to bind-mount the
 data dir instead (e.g. `- ./data:/data`), then the DB really is at host
 `./data/reverb.db` and you can back it up with a plain file copy while the
-container is stopped.
+container is stopped. Keep it on a local disk: WAL mode does not work reliably on
+network shares (NFS, SMB).
 
 ### Secrets at rest
 

@@ -373,3 +373,25 @@ func TestDailyMixes_RebuildOnDemand(t *testing.T) {
 		t.Fatalf("custom mixes after rebuild = %d", custom)
 	}
 }
+
+func TestCustomMix_SeedsAreNeverNull(t *testing.T) {
+	e := newEnv(t)
+	library(t, e)
+	ctx := context.Background()
+	check := func(what string, m Mix, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(what, err)
+		}
+		if m.Recipe.Seeds == nil {
+			t.Errorf("%s: seeds are null", what)
+		}
+	}
+	m, err := e.svc.Create(ctx, "u1", "Mine", Recipe{Lane: engine.LaneThrowback, FromYear: 1900, ToYear: 2100, Size: 12, Refresh: RefreshManual})
+	check("created", m, err)
+	got, err := e.svc.Get(ctx, "u1", m.ID)
+	check("read", got, err)
+	// One saved by an earlier version.
+	got, err = decode(db.Mix{Recipe: `{"seeds":null}`, Items: `[]`})
+	check("saved before", got, err)
+}

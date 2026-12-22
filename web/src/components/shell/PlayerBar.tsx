@@ -8,7 +8,7 @@
  *   Right  — lyrics / queue / device / volume / mini / full icon buttons
  *
  * Wiring: usePlayer (playerStore) + useUI (uiStore). Keyboard shortcuts preserved
- * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}).
+ * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}), plus L to like the song.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -22,9 +22,13 @@ import { Cover } from '../ui/Cover'
 import { IconButton } from '../ui/IconButton'
 import { DJControl } from '../dj/DJControl'
 import { DevicePicker } from '../DevicePicker'
+import { SleepTimerButton } from '../SleepTimerButton'
 import { Icon } from '../ui/Icon'
 import { Waveform } from '../ui/Waveform'
 import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { LikeButton } from '../LikeButton'
+import { trackLikeRef } from '../../lib/likesApi'
+import { toggleLike } from '../../lib/likesStore'
 import { NotForMeMenu } from '../NotForMeMenu'
 import { RadioButton } from '../radio/RadioButton'
 import { ProgressRing } from '../ui/ProgressRing'
@@ -179,6 +183,8 @@ export function PlayerBar() {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
         seekMs(Math.max(0, currentTimeMs - 5000))
+      } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+        void toggleLike(trackLikeRef(current))
       }
     }
     window.addEventListener('keydown', onKey)
@@ -236,6 +242,7 @@ export function PlayerBar() {
 
         {!current && pending && (pending.failed ? <IconButton name="x" label="Dismiss" size="sm" onClick={() => clearPending(pending.jobId)} /> : <ProgressRing size={20} value={pending.progress} indeterminate={pending.progress < 0} />)}
 
+        {current && <LikeButton item={trackLikeRef(current)} />}
         {current && (
           <div className="relative flex-none">
             <IconButton
@@ -253,16 +260,17 @@ export function PlayerBar() {
             )}
           </div>
         )}
-        {current && <NotForMeMenu track={current} className="flex-none" />}
+        {/* Below xl these two would push the title out. */}
+        {current && <NotForMeMenu track={current} className="hidden flex-none xl:inline-grid" />}
         {current && (
-          <RadioButton look="icon" label="Song radio" className="flex-none" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
+          <RadioButton look="icon" label="Song radio" className="hidden flex-none xl:inline-grid" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
         )}
       </div>
 
       {/* ── CENTER: transport + scrubber ────────────────────────────────── */}
       <div className="relative z-10 flex flex-col items-center gap-2">
         {/* Transport row */}
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-2 lg:gap-5">
           <IconButton
             name="shuffle"
             disabled={!current}
@@ -317,7 +325,7 @@ export function PlayerBar() {
       </div>
 
       {/* ── RIGHT: queue + volume ───────────────────────────────────────── */}
-      <div className="relative z-10 flex items-center justify-end gap-3 pr-2">
+      <div className="relative z-10 flex items-center justify-end gap-1.5 pr-2 xl:gap-3">
         <DJControl />
         {current && hasLyrics && (
           <IconButton
@@ -335,6 +343,7 @@ export function PlayerBar() {
           size="sm"
           onClick={() => togglePanel('nowplaying')}
         />
+        {current && <SleepTimerButton />}
         <DevicePicker />
 
         {/* Volume — icon + slider (styled thumb + accent fill in index.css) */}
@@ -353,7 +362,7 @@ export function PlayerBar() {
             value={volume}
             aria-label="Volume"
             onChange={(e) => setVolume(Number(e.target.value))}
-            className="rvb-range h-1 w-24 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="rvb-range hidden h-1 w-14 rounded-full lg:block xl:w-24 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             style={{
               background: `linear-gradient(to right, rgb(var(--color-accent)) ${volume * 100}%, var(--border-subtle) ${volume * 100}%)`,
             }}

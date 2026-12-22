@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useExternalPlaylist } from '../lib/syncedPlaylistApi'
 import { postDownload, reqFromResult } from '../lib/downloadApi'
 import { useDownloads } from '../lib/downloadStore'
+import { externalLikeRef } from '../lib/likesApi'
 import type { ExternalResult, Track } from '../lib/types'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
 import { DownloadAction } from '../components/download/DownloadAction'
@@ -53,9 +54,11 @@ export default function ExternalPlaylist() {
             <TrackRow
               key={`${track.source}:${track.externalId}`}
               track={displayTrack(track)}
+              likeRef={externalLikeRef(track)}
               index={index}
               coverSrc={track.coverUrl || undefined}
               rightWidth="8.5rem"
+              queueable={false}
               onPlay={() => {
                 void postDownload(reqFromResult(track))
                   .then((job) => useDownloads.getState().upsert(job))

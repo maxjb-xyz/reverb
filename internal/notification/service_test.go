@@ -275,3 +275,17 @@ func TestResolvePendingForRequest(t *testing.T) {
 		t.Error("nYPending (reqY) should still be unread (different request)")
 	}
 }
+
+func TestDataRoundTrips(t *testing.T) {
+	svc := newTestService(t)
+	data := &core.NotificationData{ReleaseCount: 1, Releases: []core.NotificationRelease{{Source: "deezer", ExternalID: "1", Name: "New", Artist: "Zed", Kind: "album"}}}
+	mustCreate(t, svc, core.Notification{UserID: "user-a", Type: core.NotifyNewRelease, Title: "t", Body: "b", Data: data})
+	mustCreate(t, svc, core.Notification{UserID: "user-b", Type: core.NotifyRequestDenied, Title: "t", Body: "b"})
+	got, err := svc.ListForUser(context.Background(), "user-a", 10)
+	if err != nil || len(got) != 1 || got[0].Data == nil || got[0].Data.Releases[0] != data.Releases[0] {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if got, _ := svc.ListForUser(context.Background(), "user-b", 10); got[0].Data != nil {
+		t.Fatalf("data on a request notification: %+v", got[0].Data)
+	}
+}

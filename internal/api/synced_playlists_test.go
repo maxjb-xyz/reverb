@@ -17,11 +17,11 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/playlistsync"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeSync is a controllable SyncService for handler tests.
 type fakeSync struct {
+	actor         playlistsync.Actor
 	detail        core.SyncedPlaylistDetail
 	list          []core.SyncedPlaylist
 	jobs          []core.DownloadJob
@@ -70,25 +70,33 @@ type fakeSync struct {
 	renameErr  error
 }
 
-func (f *fakeSync) Import(_ context.Context, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) Import(_ context.Context, actor playlistsync.Actor, url string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastURL, f.lastDL = url, downloadMissing
 	return f.detail, f.importErr
 }
-func (f *fakeSync) ImportOnce(_ context.Context, url string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) ImportOnce(_ context.Context, actor playlistsync.Actor, url string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastImportOnce = url
 	return f.importOnceDet, f.importOnceErr
 }
-func (f *fakeSync) CreateManaged(_ context.Context, name string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) CreateManaged(_ context.Context, actor playlistsync.Actor, name string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastCreateName = name
 	return f.createDet, f.createErr
 }
-func (f *fakeSync) AddTrack(_ context.Context, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) AddTrack(_ context.Context, actor playlistsync.Actor, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.addTrackID, f.addTrackEntry = id, entry
 	return f.detail, f.addTrackErr
 }
 func (f *fakeSync) RemoveTrack(_ context.Context, id, source, externalID string) (core.SyncedPlaylistDetail, error) {
 	f.removeTrackID, f.removeSource, f.removeExtID = id, source, externalID
 	return f.detail, f.removeErr
+}
+func (f *fakeSync) Copy(_ context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error) {
+	f.actor, f.lastID = actor, id
+	return f.detail, f.detailErr
 }
 func (f *fakeSync) List(_ context.Context) ([]core.SyncedPlaylist, error) {
 	return f.list, f.listErr
@@ -97,11 +105,13 @@ func (f *fakeSync) Detail(_ context.Context, id string) (core.SyncedPlaylistDeta
 	f.lastID = id
 	return f.detail, f.detailErr
 }
-func (f *fakeSync) Sync(_ context.Context, id string) (core.SyncedPlaylistDetail, error) {
+func (f *fakeSync) Sync(_ context.Context, actor playlistsync.Actor, id string) (core.SyncedPlaylistDetail, error) {
+	f.actor = actor
 	f.lastID = id
 	return f.detail, f.syncErr
 }
-func (f *fakeSync) DownloadMissing(_ context.Context, id string) ([]core.DownloadJob, error) {
+func (f *fakeSync) DownloadMissing(_ context.Context, actor playlistsync.Actor, id string) ([]core.DownloadJob, error) {
+	f.actor = actor
 	f.lastID = id
 	return f.jobs, f.dlErr
 }
@@ -136,7 +146,7 @@ func syncTestServer(t *testing.T, svc SyncService) (*Server, *http.Cookie) {
 // syncTestServerWithDataDir builds a Server with a fake sync service and a data dir.
 func syncTestServerWithDataDir(t *testing.T, svc SyncService, dataDir string) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/sync.db")
+	st, err := openStore(t.TempDir() + "/sync.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,8 +725,16 @@ func TestServePlaylistCoverHappyPath(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
 		t.Fatalf("Content-Type = %q, want image/png", ct)
 	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000" {
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=31536000" {
 		t.Fatalf("Cache-Control = %q", cc)
+	}
+	tag := rec.Header().Get("ETag")
+	again := send(srv, http.MethodGet, "/api/v1/playlists/pl-1/cover", "", func(r *http.Request) {
+		r.AddCookie(cookie)
+		r.Header.Set("If-None-Match", tag)
+	})
+	if tag == "" || again.Code != http.StatusNotModified {
+		t.Fatalf("revalidating with ETag %q = %d, want 304", tag, again.Code)
 	}
 }
 

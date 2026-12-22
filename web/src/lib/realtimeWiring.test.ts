@@ -7,8 +7,9 @@ import { useDownloads } from './downloadStore'
 import { useLibraryRevision } from './libraryRevisionStore'
 import { useRequestStore } from './requestApi'
 import { useNotificationStore } from './notificationApi'
-import { useAuthStore } from './authStore'
+import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
+import { useLikes } from './likesStore'
 import type { WebSocketLike } from './realtime'
 import type { Request } from './requestApi'
 import type { Notification } from './notificationApi'
@@ -56,12 +57,17 @@ vi.mock('./notificationApi', async (importOriginal) => {
   }
 })
 
+vi.mock('./authStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./authStore')>()),
+  fetchMe: vi.fn(),
+}))
+
 // A controllable stub socket the test drives.
 const sockets: StubSocket[] = []
 class StubSocket implements WebSocketLike {
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev?: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
   closed = false
   url: string
@@ -105,6 +111,31 @@ describe('useRealtime', () => {
     return createElement(QueryClientProvider, { client: qc }, children)
   }
 
+  it('refetches a playlist when it changes, and all of them after a reconnect', () => {
+    vi.useFakeTimers()
+    mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
+    try {
+      const { unmount } = renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      act(() => sockets[0].onopen?.())
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      act(() => sockets[0].onmessage?.(frame('playlist.changed', { playlistId: 'p1', change: 'songs' })))
+      expect(invalidateSpy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: string[] }).queryKey)).toEqual([
+        ['synced-playlists'], ['synced-playlist', 'p1'], ['playlist-sharing', 'p1'],
+      ])
+      invalidateSpy.mockClear()
+      act(() => {
+        sockets[0].onclose?.()
+        vi.advanceTimersByTime(60_000)
+      })
+      act(() => sockets[1].onopen?.())
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlists'] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlist'] })
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('updates the store on progress, plays a play-when-ready completion, and invalidates', () => {
     // Seed a job started with playWhenReady so completion auto-plays.
     useDownloads.getState().upsert({
@@ -140,6 +171,11 @@ describe('useRealtime', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['album-detail'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['artist-detail'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlist'] })
+
+    // library.indexed: only the server's lists have changed.
+    invalidateSpy.mockClear()
+    s.onmessage?.(frame('library.indexed', {}))
+    expect(invalidateSpy.mock.calls).toEqual([[{ queryKey: ['library'] }]])
 
     // Unmount closes the socket.
     unmount()
@@ -441,6 +477,17 @@ describe('useRealtime', () => {
     expect(useNotificationStore.getState().unread).toBe(1)
   })
 
+  it('a new release notification refreshes the followed releases', () => {
+    mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
+    renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+    const notif: Notification = { id: 'n9', userId: 'u1', type: 'new_release', title: 'New', body: 'Fresh', read: false, createdAt: 5000 }
+    invalidateSpy.mockClear()
+    sockets[0].onmessage?.(frame('notification', { notification: { ...notif, id: 'n8', type: 'request_denied' } }))
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    sockets[0].onmessage?.(frame('notification', { notification: notif }))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['library', 'following-releases'] })
+  })
+
   it('a notification WS frame for a read notification does not bump unread', async () => {
     mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
 
@@ -460,5 +507,45 @@ describe('useRealtime', () => {
 
     expect(useNotificationStore.getState().byId['notif3']).toBeDefined()
     expect(useNotificationStore.getState().unread).toBe(0)
+  })
+
+  describe('when the server closes the socket', () => {
+    const original = window.location
+    const reload = vi.fn()
+    beforeEach(() => {
+      reload.mockReset()
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload } })
+      return () => Object.defineProperty(window, 'location', { configurable: true, value: original })
+    })
+
+    it('goes back to the login page when the session has ended', async () => {
+      vi.mocked(fetchMe).mockResolvedValue(null)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    })
+
+    it('stays when another tab has signed in again, and on ordinary drops', async () => {
+      vi.mocked(fetchMe).mockReset()
+      vi.mocked(fetchMe).mockResolvedValue({ id: 'u1' } as never)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1006 })
+      expect(fetchMe).not.toHaveBeenCalled()
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(fetchMe).toHaveBeenCalled())
+      expect(reload).not.toHaveBeenCalled()
+    })
+  })
+
+  it('follows likes from other devices and refreshes the lists', async () => {
+    const { unmount } = renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+    act(() => {
+      sockets[0].onmessage?.(frame('likes.changed', { resync: false, changes: [{ kind: 'track', key: 'trk_a', liked: true, libraryId: 'a' }] }))
+    })
+    expect(useLikes.getState().liked['track:library:a']).toBe('trk_a')
+    await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['likes'] }))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['taste'] })
+    unmount() // signed out
+    expect(useLikes.getState().liked).toEqual({})
   })
 })

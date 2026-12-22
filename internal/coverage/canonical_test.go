@@ -25,3 +25,14 @@ func TestCanonicalizeCollapsesEditions(t *testing.T) {
 		t.Fatalf("want single last, got %+v", got[1])
 	}
 }
+
+func TestCanonicalizeKeepsPunctuationTitlesApart(t *testing.T) {
+	got := Canonicalize([]core.ExternalAlbum{
+		{ExternalID: "a", Name: "+", Kind: "album", Year: 2011},
+		{ExternalID: "b", Name: "÷", Kind: "album", Year: 2017, ReleaseDate: "2017-03-03"},
+		{ExternalID: "c", Name: "÷ (Deluxe)", Kind: "album", Year: 2017},
+	})
+	if len(got) != 2 || got[0].ExternalID != "b" || got[0].ReleaseDate != "2017-03-03" {
+		t.Fatalf("got %+v", got)
+	}
+}

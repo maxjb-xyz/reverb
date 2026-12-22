@@ -289,12 +289,15 @@ func buildDefaultSpotdl(reg *registry.Registry, dir string, getenv func(string) 
 // adapter_instance rows. Any field may be nil when nothing is configured. The
 // Manager is constructed but NOT started — the caller controls its lifecycle.
 type ServiceBundle struct {
-	Library    library.LibraryAdapter // may be nil
-	Aggregator *search.Aggregator     // may be nil
-	Coverage   *coverage.Service      // may be nil (needs a library + a DiscoSource)
-	Manager    *download.Manager      // may be nil; NOT started yet
-	Sync       *playlistsync.Service  // may be nil (needs a library, a Manager + a PlaylistProvider)
-	Supervisor *embedded.Supervisor   // bundled Navidrome supervisor; nil in external mode wiring helpers
+	// LibraryIdentity names the active library backend. Track ids from one
+	// identity mean nothing in another.
+	LibraryIdentity string
+	Library         library.LibraryAdapter // may be nil
+	Aggregator      *search.Aggregator     // may be nil
+	Coverage        *coverage.Service      // may be nil (needs a library + a DiscoSource)
+	Manager         *download.Manager      // may be nil; NOT started yet
+	Sync            *playlistsync.Service  // may be nil (needs a library, a Manager + a PlaylistProvider)
+	Supervisor      *embedded.Supervisor   // bundled Navidrome supervisor; nil in external mode wiring helpers
 	// Matcher is the live *matching.Service for the current library adapter, exposed
 	// so the long-lived resolver singleton can re-match against the CURRENT adapter
 	// after a hot-reload rebuilds the bundle. Nil when no library is configured.
@@ -499,6 +502,8 @@ type Builder struct {
 	// canonicalMinter is set by SetCanonicalMinter (Task 5) so BuildSyncService can
 	// forward it to playlistsync.Service via WithCanonicalMinter. Nil-safe.
 	canonicalMinter playlistsync.CanonicalMinter
+	// mayDownload is set by SetDownloadCheck.
+	mayDownload func(ctx context.Context, userID string) bool
 	// voiceReg holds the DJ voice adapters. Optional: nil means Build never
 	// produces a voice.
 	voiceReg *registry.Registry
@@ -539,6 +544,13 @@ func (b *Builder) SetResolverProvider(p func() BindingResolver) {
 // never called, minting is silently skipped in the sync service.
 func (b *Builder) SetCanonicalMinter(m playlistsync.CanonicalMinter) {
 	b.canonicalMinter = m
+}
+
+// SetDownloadCheck tells scheduled playlist syncs how to find out whether a
+// playlist's owner may download. Call before Build; if never called, those syncs
+// download nothing.
+func (b *Builder) SetDownloadCheck(may func(ctx context.Context, userID string) bool) {
+	b.mayDownload = may
 }
 
 // NewBuilder constructs a Builder. clock may be nil (download.NewManager applies
@@ -624,6 +636,8 @@ func (b *Builder) Build(ctx context.Context) (ServiceBundle, error) {
 	if err := b.reconcileDownloadJobIdentity(ctx, libraryIdentity(mode, instances)); err != nil {
 		log.Printf("WARNING: download job identity reconcile: %v", err)
 	}
+
+	bundle.LibraryIdentity = libraryIdentity(mode, instances)
 
 	var creds embedded.Credentials
 	if mode == embedded.ModeBuiltIn {

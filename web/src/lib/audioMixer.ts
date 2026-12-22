@@ -1,10 +1,11 @@
 import type { AudioElement } from './audioEngine'
+import { EQ_BANDS, EQ_Q, preGain } from './equalizer'
 
 // The Web Audio side of the player. Each audio element gets its own gain
 // ("channel"), every channel feeds one music bus, and the bus feeds the
 // speakers:
 //
-//   track element -> channel gain -> music bus -> destination
+//   track element -> channel gain -> music bus (-> equalizer) -> destination
 //   voice element -> channel gain ----------------> destination
 //
 // Channel gains carry crossfades; the music bus is lowered when the DJ talks
@@ -24,6 +25,8 @@ export interface Mixer {
   fade(el: AudioElement, from: number, to: number, ms: number): void
   /** Bring the whole music bus to `level` over `ms` (1 = normal). */
   duckMusic(level: number, ms: number): void
+  /** Set the music's equalizer bands in dB, or null to take the filters out. */
+  setEqualizer(gains: number[] | null): void
   /** Resume a suspended audio context. Call from a user gesture. */
   resume(): void
 }
@@ -57,6 +60,11 @@ function contextCtor(): AudioContextCtor | undefined {
   return g.AudioContext ?? g.webkitAudioContext
 }
 
+/** Whether this browser can mix at all (crossfade, equalizer). */
+export function webAudioSupported(): boolean {
+  return contextCtor() !== undefined
+}
+
 /** A mixer over a real AudioContext, or null when the browser has no Web Audio. */
 export function createWebAudioMixer(): Mixer | null {
   const Ctor = contextCtor()
@@ -64,6 +72,8 @@ export function createWebAudioMixer(): Mixer | null {
 
   let ctx: AudioContext | null = null
   let music: GainNode | null = null
+  let eq: { pre: GainNode; bands: BiquadFilterNode[] } | null = null
+  let eqOn = false
   const channels = new Map<AudioElement, GainNode>()
 
   // The context is made on first use, not at import, so nothing is created
@@ -128,6 +138,42 @@ export function createWebAudioMixer(): Mixer | null {
       music.gain.cancelScheduledValues(now)
       music.gain.setValueAtTime(music.gain.value, now)
       music.gain.linearRampToValueAtTime(level, now + Math.max(ms, 1) / 1000)
+    },
+
+    setEqualizer(gains) {
+      if (!gains && !eq) return
+      const g = graph()
+      if (gains && !eq) {
+        const pre = g.ctx.createGain()
+        const bands = EQ_BANDS.map((hz) => {
+          const f = g.ctx.createBiquadFilter()
+          f.type = 'peaking'
+          f.frequency.value = hz
+          f.Q.value = EQ_Q
+          return f
+        })
+        bands.reduce<AudioNode>((from, f) => {
+          from.connect(f)
+          return f
+        }, pre)
+        bands[bands.length - 1].connect(g.ctx.destination)
+        eq = { pre, bands }
+      }
+      const chain = eq!
+      if (gains) {
+        // Glide to the new values so that moving a slider does not click.
+        const glide = (p: AudioParam, v: number) => {
+          if (eqOn) p.setTargetAtTime(v, g.ctx.currentTime, 0.02)
+          else p.value = v
+        }
+        glide(chain.pre.gain, preGain(gains))
+        chain.bands.forEach((f, i) => glide(f.gain, gains[i] ?? 0))
+      }
+      if (eqOn !== !!gains) {
+        eqOn = !!gains
+        g.music.disconnect()
+        g.music.connect(gains ? chain.pre : g.ctx.destination)
+      }
     },
 
     resume() {

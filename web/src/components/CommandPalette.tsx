@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { baseCommands, matchCommands } from '../lib/commands'
 import { isManagerCaps, useAuthStore } from '../lib/authStore'
+import { trackLikeRef } from '../lib/likesApi'
+import { toggleLike } from '../lib/likesStore'
 import { usePlayer } from '../lib/playerStore'
 import { useSearch } from '../lib/searchStore'
 import { useUI } from '../lib/uiStore'
@@ -62,7 +64,13 @@ export function CommandPalette() {
   function run(index: number) {
     const command = commands[index]
     if (command) {
-      const player = { toggle, next, prev, toggleShuffle, cycleRepeat }
+      const player = {
+        toggle, next, prev, toggleShuffle, cycleRepeat,
+        toggleLike: () => {
+          const { current } = usePlayer.getState()
+          if (current) void toggleLike(trackLikeRef(current))
+        },
+      }
       const ui = { togglePanel, openCinema }
       command.run({ navigate, player, ui })
     } else if (query.trim()) {

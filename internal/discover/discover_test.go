@@ -271,7 +271,7 @@ func TestWeekEnd_KeepRules(t *testing.T) {
 				e.dl.land(it.JobID, fmt.Sprintf("lib-%d", i), fmt.Sprintf("/music/%d.mp3", i))
 			}
 			// ext[0]: in someone's playlist.
-			if _, err := e.q.UpsertSyncedPlaylist(ctx, db.UpsertSyncedPlaylistParams{
+			if _, err := e.q.CreateSyncedPlaylist(ctx, db.CreateSyncedPlaylistParams{
 				ID: "pl", Source: "local", ExternalID: "pl", Name: "Mine", TracksJson: `[{"source":"library","externalId":"lib-0","title":"x"}]`, Mode: "once", CreatedAt: 1,
 			}); err != nil {
 				t.Fatal(err)
@@ -502,7 +502,7 @@ func TestRegenerate_AppliesTheKeepRuleThenStartsOver(t *testing.T) {
 	// Two downloads landed: one is in a playlist, one isn't. The rest are in flight.
 	e.dl.land(ext[0].JobID, "lib-0", "/music/0.mp3")
 	e.dl.land(ext[1].JobID, "lib-1", "/music/1.mp3")
-	if _, err := e.q.UpsertSyncedPlaylist(ctx, db.UpsertSyncedPlaylistParams{
+	if _, err := e.q.CreateSyncedPlaylist(ctx, db.CreateSyncedPlaylistParams{
 		ID: "pl", Source: "local", ExternalID: "pl", Name: "Mine", TracksJson: `[{"source":"library","externalId":"lib-0","title":"x"}]`, Mode: "once", CreatedAt: 1,
 	}); err != nil {
 		t.Fatal(err)

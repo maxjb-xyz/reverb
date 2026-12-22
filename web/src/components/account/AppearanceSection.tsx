@@ -1,10 +1,10 @@
 import { Toggle } from '../ui'
 import { AccentSwatches } from '../AccentSwatches'
-import { useSettings, useUpdateSettings } from '../../lib/settingsApi'
+import { useAppearance, useUpdateSettings } from '../../lib/settingsApi'
 
 /** Appearance tab panel — accent color and dynamic-bg toggle. */
 export function AppearanceSection() {
-  const settings = useSettings()
+  const appearance = useAppearance()
   const updateSettings = useUpdateSettings()
 
   return (
@@ -33,7 +33,7 @@ export function AppearanceSection() {
         </div>
         <div className="flex-none">
           <Toggle
-            checked={settings.data?.dynamicBackground ?? true}
+            checked={appearance.data?.dynamicBackground ?? true}
             label="Dynamic album background"
             onChange={(v) => {
               updateSettings.mutate({ dynamicBackground: v })

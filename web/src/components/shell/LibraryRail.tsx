@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { IconButton, Chip, Cover, Skeleton, EmptyState, Equalizer, Icon } from '../ui'
-import { useArtists, useAlbums, coverUrl, createPlaylist } from '../../lib/libraryApi'
+import { coverUrl, createPlaylist } from '../../lib/libraryApi'
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
 import { usePlayer } from '../../lib/playerStore'
+import { PagedList } from '../library/PagedList'
+import { LikedSongsEntry } from '../LikedSongsEntry'
 import { ImportPlaylistDialog } from '../ImportPlaylistDialog'
-import type { Album, Artist, SyncedPlaylist } from '../../lib/types'
+import { isSharedWithMe, sharedBy } from '../../lib/playlistSharing'
+import type { SyncedPlaylist } from '../../lib/types'
 
 type Filter = 'playlists' | 'albums' | 'artists'
 
@@ -18,17 +21,7 @@ export function LibraryRail() {
   const [importOpen, setImportOpen] = useState(false)
   const current = usePlayer((s) => s.current)
 
-  const albums = useAlbums()
-  const artists = useArtists()
   const syncedPlaylists = useSyncedPlaylists()
-
-  // Derive which query is active
-  const activeQuery =
-    filter === 'playlists' ? syncedPlaylists :
-    filter === 'albums' ? albums :
-    artists
-
-  const isLoading = activeQuery.isLoading
 
   // Create a managed playlist, then open it with the title in edit mode.
   async function handleCreatePlaylist() {
@@ -91,16 +84,19 @@ export function LibraryRail() {
         </Chip>
       </div>
 
+      {/* Pinned above every list */}
+      <div className="px-2">
+        <LikedSongsEntry />
+      </div>
+
       {/* List */}
       <div className="flex-1 overflow-y-auto min-h-0 px-2 pb-4">
-        {isLoading ? (
-          <SkeletonRows />
-        ) : filter === 'playlists' ? (
-          <PlaylistList items={syncedPlaylists.data ?? []} />
+        {filter === 'playlists' ? (
+          syncedPlaylists.isLoading ? <SkeletonRows /> : <PlaylistList items={syncedPlaylists.data ?? []} />
         ) : filter === 'albums' ? (
-          <AlbumList items={albums.data ?? []} current={current} />
+          <AlbumList current={current} />
         ) : (
-          <ArtistList items={artists.data ?? []} current={current} />
+          <ArtistList current={current} />
         )}
       </div>
 
@@ -133,74 +129,85 @@ function PlaylistList({ items }: { items: SyncedPlaylist[] }) {
     return <EmptyState icon="queue" title="No playlists yet" hint="Create your first playlist to get started." />
   }
 
+  const row = (p: SyncedPlaylist) => (
+    <LibItem
+      key={p.id}
+      coverSrc={p.coverUrl ?? ''}
+      name={p.name}
+      meta={`${sharedBy(p) ? `By ${sharedBy(p)}` : 'Playlist'} · ${p.trackCount} tracks`}
+      rounded="md"
+      isPlaying={false}
+      onClick={() => navigate(`/playlist/${p.id}`)}
+    />
+  )
+  const shared = items.filter(isSharedWithMe)
+
   return (
     <>
-      {items.map((p) => (
+      {items.filter((p) => !isSharedWithMe(p)).map(row)}
+      {shared.length > 0 && (
+        <section aria-labelledby="rail-shared">
+          <h2 id="rail-shared" className="px-2 pb-1 pt-4 text-xs font-semibold text-text-secondary">
+            Shared with you
+          </h2>
+          {shared.map(row)}
+        </section>
+      )}
+    </>
+  )
+}
+
+// ---- Album and artist lists: the whole library, a page at a time ----
+type Current = ReturnType<typeof usePlayer.getState>['current']
+
+const NEWEST_ALBUMS = { sort: 'added' } as const
+const ARTISTS_BY_NAME = { sort: 'title' } as const
+
+function AlbumList({ current }: { current: Current }) {
+  const navigate = useNavigate()
+  return (
+    <PagedList
+      kind="albums"
+      filter={NEWEST_ALBUMS}
+      layout="rows"
+      loading={<SkeletonRows />}
+      empty={<EmptyState icon="browse" title="No albums yet" hint="Your downloaded albums will appear here." />}
+      render={(al) => (
         <LibItem
-          key={p.id}
-          coverSrc={p.coverUrl ?? ''}
-          name={p.name}
-          meta={`Playlist · ${p.trackCount} tracks`}
+          key={al.id}
+          coverSrc={coverUrl(al.coverArtId)}
+          name={al.name}
+          meta={`Album · ${al.artist}`}
           rounded="md"
-          isPlaying={false}
-          onClick={() => navigate(`/playlist/${p.id}`)}
+          isPlaying={current?.albumId === al.id}
+          onClick={() => navigate(`/album/library/${encodeURIComponent(al.id)}`)}
         />
-      ))}
-    </>
+      )}
+    />
   )
 }
 
-// ---- Album list ----
-function AlbumList({ items, current }: { items: Album[]; current: ReturnType<typeof usePlayer.getState>['current'] }) {
+function ArtistList({ current }: { current: Current }) {
   const navigate = useNavigate()
-  if (items.length === 0) {
-    return <EmptyState icon="browse" title="No albums yet" hint="Your downloaded albums will appear here." />
-  }
-
   return (
-    <>
-      {items.map((al) => {
-        const isPlaying = !!current && current.albumId === al.id
-        return (
-          <LibItem
-            key={al.id}
-            coverSrc={coverUrl(al.coverArtId)}
-            name={al.name}
-            meta={`Album · ${al.artist}`}
-            rounded="md"
-            isPlaying={isPlaying}
-            onClick={() => navigate(`/album/library/${al.id}`)}
-          />
-        )
-      })}
-    </>
-  )
-}
-
-// ---- Artist list ----
-function ArtistList({ items, current }: { items: Artist[]; current: ReturnType<typeof usePlayer.getState>['current'] }) {
-  const navigate = useNavigate()
-  if (items.length === 0) {
-    return <EmptyState icon="mic" title="No artists yet" hint="Artists from your downloads appear here." />
-  }
-
-  return (
-    <>
-      {items.map((ar) => {
-        const isPlaying = !!current && current.artistId === ar.id
-        return (
-          <LibItem
-            key={ar.id}
-            coverSrc={coverUrl(ar.coverArtId)}
-            name={ar.name}
-            meta={`Artist · ${ar.albumCount} album${ar.albumCount !== 1 ? 's' : ''}`}
-            rounded="full"
-            isPlaying={isPlaying}
-            onClick={() => navigate(`/artist/library/${ar.id}`)}
-          />
-        )
-      })}
-    </>
+    <PagedList
+      kind="artists"
+      filter={ARTISTS_BY_NAME}
+      layout="rows"
+      loading={<SkeletonRows />}
+      empty={<EmptyState icon="mic" title="No artists yet" hint="Artists from your downloads appear here." />}
+      render={(ar) => (
+        <LibItem
+          key={ar.id}
+          coverSrc={coverUrl(ar.coverArtId)}
+          name={ar.name}
+          meta={`Artist · ${ar.albumCount} album${ar.albumCount !== 1 ? 's' : ''}`}
+          rounded="full"
+          isPlaying={current?.artistId === ar.id}
+          onClick={() => navigate(`/artist/library/${encodeURIComponent(ar.id)}`)}
+        />
+      )}
+    />
   )
 }
 

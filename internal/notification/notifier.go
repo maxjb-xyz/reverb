@@ -12,6 +12,12 @@ import (
 
 const topicNotification = "notification"
 
+// NewEvent is the event that pushes a saved notification to its user's
+// connected clients.
+func NewEvent(n core.Notification) events.Event {
+	return events.Event{Topic: topicNotification, Payload: core.NotificationEvent{TargetUserID: n.UserID, Notification: n}}
+}
+
 // Bus is the minimal event-bus interface the Notifier needs.
 // *events.Bus satisfies it.
 type Bus interface {

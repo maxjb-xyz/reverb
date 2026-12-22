@@ -3,6 +3,9 @@ package subsonic
 import (
 	"bytes"
 	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
 )
 
 // flexString unmarshals a field that may arrive as EITHER a JSON string or a JSON
@@ -33,6 +36,47 @@ func (s *flexString) UnmarshalJSON(data []byte) error {
 	}
 	*s = flexString(str)
 	return nil
+}
+
+// flexFloat unmarshals a number that some servers send as a string ("-7.5 dB").
+// Anything it can't read is left unset: an odd tag must not fail the response.
+type flexFloat struct {
+	v  float64
+	ok bool
+}
+
+func (f *flexFloat) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(data)), `"`)
+	if n := len(s); n >= 2 && strings.EqualFold(s[n-2:], "db") {
+		s = s[:n-2]
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		f.v, f.ok = v, true
+	}
+	return nil
+}
+
+func (f flexFloat) ptr() *float64 {
+	if !f.ok {
+		return nil
+	}
+	v := f.v
+	return &v
+}
+
+// replayGainDTO is the OpenSubsonic replayGain object.
+type replayGainDTO struct {
+	TrackGain flexFloat `json:"trackGain"`
+	TrackPeak flexFloat `json:"trackPeak"`
+	AlbumGain flexFloat `json:"albumGain"`
+	AlbumPeak flexFloat `json:"albumPeak"`
+}
+
+// artistRefDTO is one entry of the OpenSubsonic artists/albumArtists lists.
+type artistRefDTO struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // envelope wraps every Subsonic JSON response: {"subsonic-response": {...}}.
@@ -86,6 +130,12 @@ type childDTO struct {
 		Name string `json:"name"`
 	} `json:"genres"` // OpenSubsonic: every genre tag; classic servers only send Genre
 	Created string `json:"created"` // ISO-8601 time the file was added
+	// OpenSubsonic extensions; absent on classic servers.
+	ReplayGain         *replayGainDTO `json:"replayGain"`
+	Artists            []artistRefDTO `json:"artists"`
+	AlbumArtists       []artistRefDTO `json:"albumArtists"`
+	DisplayAlbumArtist string         `json:"displayAlbumArtist"`
+	Size               int64          `json:"size"` // bytes
 }
 
 type albumDTO struct {
@@ -151,6 +201,7 @@ type playlistDetail struct {
 }
 
 type scanStatusDTO struct {
-	Scanning bool `json:"scanning"`
-	Count    int  `json:"count"`
+	Scanning bool   `json:"scanning"`
+	Count    int    `json:"count"`
+	LastScan string `json:"lastScan"` // Navidrome extension
 }

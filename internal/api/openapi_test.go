@@ -25,7 +25,11 @@ func TestServesOpenAPI(t *testing.T) {
 		"/downloads:",
 		"/ws:",
 		"/stream/{id}:",
+		"/media/sign:",
 		"/dj/say:",
+		"/likes:",
+		"/likes/lookup:",
+		"/likes/{kind}/{key}:",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("spec missing %q", want)

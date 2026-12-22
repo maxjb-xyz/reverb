@@ -75,6 +75,6 @@ export function testAdapter(name: string, config: Record<string, unknown>): Prom
 export function useAvailableAdapters() {
   return useQuery({ queryKey: ['adapters', 'available'], queryFn: listAvailable })
 }
-export function useAdapters() {
-  return useQuery({ queryKey: ['adapters', 'list'], queryFn: listAdapters })
+export function useAdapters(enabled = true) {
+  return useQuery({ queryKey: ['adapters', 'list'], queryFn: listAdapters, enabled })
 }

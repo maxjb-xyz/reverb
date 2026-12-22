@@ -27,11 +27,13 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/download/spotdl"
 	"github.com/maxjb-xyz/reverb/internal/engine"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/follow"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
 	"github.com/maxjb-xyz/reverb/internal/library/embedded"
 	"github.com/maxjb-xyz/reverb/internal/library/lyrics"
 	"github.com/maxjb-xyz/reverb/internal/library/subsonic"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/llm"
 	anthropicllm "github.com/maxjb-xyz/reverb/internal/llm/anthropic"
 	"github.com/maxjb-xyz/reverb/internal/llm/openaichat"
@@ -51,6 +53,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 	"github.com/maxjb-xyz/reverb/internal/taste"
+	"github.com/maxjb-xyz/reverb/internal/transcode"
 	"github.com/maxjb-xyz/reverb/internal/voice"
 	"github.com/maxjb-xyz/reverb/internal/voice/elevenlabs"
 	"github.com/maxjb-xyz/reverb/internal/voice/kokoro"
@@ -187,6 +190,10 @@ func main() {
 	// AddTrack mints stable catalog ids for library-source tracks at persist time.
 	// Must be set BEFORE Build so BuildSyncService picks it up via b.canonicalMinter.
 	builder.SetCanonicalMinter(catalogSvc)
+	builder.SetDownloadCheck(func(ctx context.Context, userID string) bool {
+		u, err := authSvc.UserByID(ctx, userID)
+		return err == nil && u.Has(auth.CapAutoApprove)
+	})
 	builder.SetVoiceRegistry(voiceReg)
 	builder.SetLLMRegistry(llmReg)
 	builder.SetAnalyzerRegistry(analyzerReg)
@@ -223,13 +230,25 @@ func main() {
 	engineDeezer := deezer.New()
 	_ = engineDeezer.Init(nil)
 	engineLive := engineSources(reloader.servicesProvider(), engineDeezer, engineDeezerOn(st.Q().GetSetting))
-	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{})
-	reloader.onReload = indexSvc.Kick
+	indexSvc := libindex.New(st.DB(), engineLive, time.Now, libindex.Options{
+		Backend:  reloader.libraryIdentity,
+		OnChange: func() { bus.Publish(events.Event{Topic: libindex.TopicIndexed, Payload: struct{}{}}) },
+	})
+	// Followed artists: asks the enabled search sources about new releases once
+	// a day per artist. It never downloads anything.
+	followSvc := follow.New(st.DB(), follow.Live(reloader.servicesProvider()), bus, time.Now, follow.Options{})
+	followSvc.Start(ctx, 4*time.Minute, 10*time.Minute)
+	reloader.onReload = func() {
+		indexSvc.Kick()
+		followSvc.SourcesChanged()
+	}
 	libChanged := make(chan struct{}, 1)
 	{
 		evs, _ := bus.Subscribe(download.TopicLibraryUpdate)
 		go func() {
 			for range evs {
+				// Search asks the library itself until the index has caught up.
+				indexSvc.MarkStale()
 				select {
 				case libChanged <- struct{}{}:
 				default:
@@ -237,6 +256,14 @@ func main() {
 			}
 		}()
 	}
+	// Likes and taste keep each other in step: a like lifts a song's score, and
+	// a thumbs-down takes the like away.
+	tasteSvc := taste.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
+	likesSvc := likes.New(likes.Deps{
+		DB: st.DB(), Catalog: catalogSvc, Index: indexSvc, Taste: tasteSvc, Bus: bus, Now: time.Now, NewID: uuid.NewString,
+	})
+	tasteSvc.SetLikes(likesSvc)
+	indexSvc.OnIndexed(func() { likesSvc.ReconcileAll(ctx) })
 	indexSvc.Start(ctx, libChanged, 45*time.Second, 6*time.Hour)
 
 	// Start the bundled-library supervisor (no-op in external mode).
@@ -284,7 +311,6 @@ func main() {
 	// catalogSvc is already constructed above (before Build) and injected into the Manager.
 	playSvc := play.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
 	statsSvc := play.NewStats(st.Q())
-	tasteSvc := taste.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
 	engineSvc := engine.New(st.Q(), tasteSvc, indexSvc, func() []search.ArtistTopTracksProvider {
 		_, sources := engineLive()
 		var out []search.ArtistTopTracksProvider
@@ -318,7 +344,7 @@ func main() {
 	playbackHub := playback.NewHub(playback.NewSettingsStore(
 		func(ctx context.Context, key string) (string, error) { return st.Q().GetSetting(ctx, key) },
 		func(ctx context.Context, key, value string) error {
-			return st.Q().UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: value})
+			return st.Q().SavePlaybackState(ctx, db.SavePlaybackStateParams{Key: key, Value: value})
 		},
 	), time.Now, nil)
 	go playbackHub.Run(ctx, 15*time.Second)
@@ -374,10 +400,12 @@ func main() {
 		Stats:         statsSvc,
 		Scrobble:      scrobbleSvc,
 		Taste:         tasteSvc,
+		Likes:         likesSvc,
 		LibIndex:      indexSvc,
 		Engine:        engineSvc,
 		Mixes:         mixSvc,
 		Discover:      discoverSvc,
+		Follow:        followSvc,
 		Lyrics: &lyrics.Service{
 			Store: st.Q(),
 			Client: &lyrics.LRCLibClient{
@@ -416,6 +444,20 @@ func main() {
 		}
 	}
 	deps.Discord = discordSvc
+	// Lower streaming qualities. Without a cache everyone gets the original.
+	if maxBytes := transcode.CacheBytes(os.Getenv("REVERB_TRANSCODE_CACHE_MB")); maxBytes > 0 {
+		tc, err := transcode.New(transcode.Options{
+			Dir:      filepath.Join(filepath.Dir(cfg.DBPath), "transcodes"),
+			MaxBytes: maxBytes,
+			Encode:   transcode.FFmpeg(os.Getenv("REVERB_FFMPEG_PATH")),
+		})
+		if err != nil {
+			log.Printf("WARNING: transcode cache unavailable, streaming originals: %v", err)
+		} else {
+			defer tc.Close()
+			deps.Transcode = tc
+		}
+	}
 	srv := api.NewServer(deps)
 	// /request goes through the API's request path (roles, quota,
 	// auto-approve); set before the bot connects.
@@ -444,6 +486,7 @@ func main() {
 		// Keep where everyone was in their queue.
 		discordSvc.Stop()
 		playbackHub.Shutdown()
+		cancel() // stop the background jobs before the database closes
 		if bundle.Supervisor != nil {
 			return bundle.Supervisor.Shutdown(ctx)
 		}

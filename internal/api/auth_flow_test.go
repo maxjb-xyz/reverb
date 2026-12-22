@@ -11,12 +11,11 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/auth"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func testServer(t *testing.T) *Server {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,16 +14,6 @@ import { useAlbumPalette } from '../lib/useAlbumPalette'
 vi.mock('../lib/useAlbumPalette', () => ({ useAlbumPalette: vi.fn(() => null) }))
 import * as mediaSession from '../lib/mediaSession'
 
-// Suppress library API fetches in tests
-vi.mock('../lib/libraryApi', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../lib/libraryApi')>()
-  return {
-    ...actual,
-    useAlbums: () => ({ isLoading: false, data: [] }),
-    useArtists: () => ({ isLoading: false, data: [] }),
-  }
-})
-
 // Suppress synced playlist fetches in tests
 vi.mock('../lib/syncedPlaylistApi', () => ({
   useSyncedPlaylists: () => ({ isLoading: false, data: [] }),

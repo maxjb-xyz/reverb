@@ -23,7 +23,7 @@ import (
 
 func engineTestServer(t *testing.T, withIndex bool) (*Server, *http.Cookie, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/engine.db")
+	st, err := openStore(t.TempDir() + "/engine.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestIndexEndpoints_NilServiceIs503(t *testing.T) {
 
 func engineNextServer(t *testing.T, withEngine bool) (*Server, *http.Cookie, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/engine.db")
+	st, err := openStore(t.TempDir() + "/engine.db")
 	if err != nil {
 		t.Fatal(err)
 	}

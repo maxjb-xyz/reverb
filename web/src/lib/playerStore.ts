@@ -1,23 +1,32 @@
 import { create } from 'zustand'
 import { AudioEngine, type PlayerState } from './audioEngine'
-import { loadPlaybackPrefs, savePlaybackPrefs } from './playbackPrefs'
+import { streamUrl, type StreamQuality } from './libraryApi'
+import type { EqualizerPrefs } from './equalizer'
+import type { NormalizationMode } from './normalization'
+import { loadPlaybackPrefs, savePlaybackPrefs, type PlaybackPrefs } from './playbackPrefs'
 import type { Track } from './types'
 import { contextFromPath, setPlayContext, type PlayContext } from './playContext'
 import {
   attachEngine,
   isRemote,
+  queueOnRemote,
   remotePlayerState,
   reportNow,
   sendCommand,
   useSession,
   type Command,
+  type Queued,
 } from './playbackSession'
 
 // Single imperative engine instance, living OUTSIDE React.
-export const engine = new AudioEngine()
+const prefs = loadPlaybackPrefs()
+let streamQuality = prefs.streamQuality
+export const engine = new AudioEngine(undefined, (t) => streamUrl(t.id, streamQuality))
 // Device-level playback preferences. Nothing is routed through Web Audio here:
 // that waits for the first play, which is a user gesture.
-engine.setCrossfade(loadPlaybackPrefs().crossfadeMs)
+engine.setCrossfade(prefs.crossfadeMs)
+engine.setNormalization(prefs.normalization)
+engine.setEqualizer(prefs.equalizer.enabled ? prefs.equalizer.gains : null)
 // This tab is a device in the account's listening session.
 attachEngine(engine)
 
@@ -29,6 +38,10 @@ interface PlayerActions {
    */
   playTrackList(tracks: Track[], startIndex: number, context?: PlayContext): void
   enqueue(t: Track): void
+  /** Add tracks to the end of the queue. */
+  enqueueAll(tracks: Track[]): Queued
+  /** Put tracks right after the current one, in order. */
+  enqueueNext(tracks: Track[]): Queued
   removeAt(i: number): void
   moveItem(from: number, to: number): void
   jumpTo(index: number): void
@@ -43,9 +56,19 @@ interface PlayerActions {
   cycleRepeat(): void
   /** Crossfade length in ms (0 = off); remembered on this device. */
   setCrossfade(ms: number): void
+  streamQuality: StreamQuality
+  /** Applies from the next song; remembered on this device. */
+  setStreamQuality(quality: StreamQuality): void
+  /** Even out loudness between songs; remembered on this device. */
+  setNormalization(mode: NormalizationMode): void
+  /** Equalizer settings; remembered on this device. */
+  setEqualizer(eq: EqualizerPrefs): void
 }
 
-export type PlayerStore = PlayerState & PlayerActions
+/** Settings of this device, whichever device is playing. */
+type DeviceSettings = Pick<PlaybackPrefs, 'normalization' | 'equalizer'>
+
+export type PlayerStore = PlayerState & DeviceSettings & PlayerActions
 
 // While another device is active, the player shows its state and every action
 // becomes a command for it. Otherwise the local engine plays as always.
@@ -82,6 +105,8 @@ export const usePlayer = create<PlayerStore>((set) => {
   })
   return {
     ...engine.getState(),
+    normalization: prefs.normalization,
+    equalizer: prefs.equalizer,
     playTrackList: (tracks, startIndex, context) => {
       const ctx = context ?? contextFromPath(typeof window === 'undefined' ? '/' : window.location.pathname)
       if (isRemote()) {
@@ -92,6 +117,16 @@ export const usePlayer = create<PlayerStore>((set) => {
       engine.playTrackList(tracks, startIndex)
     },
     enqueue: (t) => route({ action: 'enqueue', track: t }, () => engine.enqueue(t)),
+    enqueueAll: (tracks) => {
+      if (isRemote()) return queueOnRemote(tracks, 'end')
+      engine.enqueueAll(tracks)
+      return { placed: 'end', count: tracks.length }
+    },
+    enqueueNext: (tracks) => {
+      if (isRemote()) return queueOnRemote(tracks, 'next')
+      engine.enqueueNext(tracks)
+      return { placed: 'next', count: tracks.length }
+    },
     removeAt: (i) => route({ action: 'removeAt', index: i }, () => engine.removeAt(i)),
     moveItem: (from, to) => route({ action: 'moveItem', from, to }, () => engine.moveItem(from, to)),
     jumpTo: (index) => route({ action: 'jumpTo', index }, () => engine.playAt(index)),
@@ -110,7 +145,24 @@ export const usePlayer = create<PlayerStore>((set) => {
     cycleRepeat: () => route({ action: 'cycleRepeat' }, () => engine.cycleRepeat()),
     setCrossfade: (ms) => {
       engine.setCrossfade(ms)
-      savePlaybackPrefs({ ...loadPlaybackPrefs(), crossfadeMs: engine.getState().crossfadeMs })
+      savePlaybackPrefs({ crossfadeMs: engine.getState().crossfadeMs })
+    },
+    setNormalization: (normalization) => {
+      engine.setNormalization(normalization)
+      savePlaybackPrefs({ normalization })
+      set({ normalization })
+    },
+    setEqualizer: (equalizer) => {
+      engine.setEqualizer(equalizer.enabled ? equalizer.gains : null)
+      savePlaybackPrefs({ equalizer })
+      set({ equalizer })
+    },
+    streamQuality,
+    setStreamQuality: (quality) => {
+      streamQuality = quality
+      set({ streamQuality: quality })
+      savePlaybackPrefs({ streamQuality: quality })
+      engine.refreshPreload()
     },
   }
 })

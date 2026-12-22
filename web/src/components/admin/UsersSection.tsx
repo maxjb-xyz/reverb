@@ -11,6 +11,7 @@ import {
   type User,
   type CreateUserReq,
 } from '../../lib/usersApi'
+import { ApiError } from '../../lib/api'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -230,10 +231,27 @@ function CreateUserModal({ roles, onClose, onCreated }: CreateUserModalProps) {
 interface DeleteUserModalProps {
   user: User
   onClose: () => void
-  onConfirm: () => void
+  onDeleted: () => void
 }
 
-function DeleteUserModal({ user, onClose, onConfirm }: DeleteUserModalProps) {
+function DeleteUserModal({ user, onClose, onDeleted }: DeleteUserModalProps) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleDelete() {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteUser(user.id)
+      onDeleted()
+    } catch (e) {
+      const reason = e instanceof ApiError ? e.body?.error : undefined
+      setError(typeof reason === 'string' ? `Nothing was deleted: ${reason}.` : 'Nothing was deleted. Try again.')
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <div className="fixed inset-0 z-40 bg-canvas/80 backdrop-blur-sm animate-fade-in" aria-hidden="true" onClick={onClose} />
@@ -252,14 +270,24 @@ function DeleteUserModal({ user, onClose, onConfirm }: DeleteUserModalProps) {
             <p className="text-sm text-text-secondary">
               Are you sure you want to delete <span className="font-semibold text-text-primary">{user.username}</span>? This cannot be undone.
             </p>
+            <ul className="list-disc space-y-1.5 pl-5 text-sm text-text-secondary">
+              <li>They are signed out everywhere.</li>
+              <li>
+                Removed: their requests, listening history, taste, mixes, Discover picks, notifications, and
+                Last.fm and Discord links. Invites they made that nobody has used stop working.
+              </li>
+              <li>Their playlists move to the server owner. Downloaded music stays in the library.</li>
+            </ul>
+            {error && <p role="alert" className="text-sm text-error">{error}</p>}
             <div className="flex items-center justify-end gap-3 pt-1">
               <Button variant="ghost" onClick={onClose}>Cancel</Button>
               <Button
                 variant="ghost"
-                onClick={onConfirm}
+                disabled={busy}
+                onClick={() => void handleDelete()}
                 aria-label="Delete"
               >
-                <span className="text-error">Delete</span>
+                <span className="text-error">{busy ? 'Deleting…' : 'Delete'}</span>
               </Button>
             </div>
           </div>
@@ -366,12 +394,6 @@ function UserRow({ user, roles, onRefresh }: UserRowProps) {
     onRefresh()
   }
 
-  async function handleDeleteConfirm() {
-    setDeleteTarget(false)
-    await deleteUser(user.id)
-    onRefresh()
-  }
-
   return (
     <>
       <tr className="border-b border-border-subtle last:border-0">
@@ -464,7 +486,10 @@ function UserRow({ user, roles, onRefresh }: UserRowProps) {
         <DeleteUserModal
           user={user}
           onClose={() => setDeleteTarget(false)}
-          onConfirm={() => void handleDeleteConfirm()}
+          onDeleted={() => {
+            setDeleteTarget(false)
+            onRefresh()
+          }}
         />
       )}
     </>

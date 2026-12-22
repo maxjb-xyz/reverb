@@ -8,11 +8,10 @@ import (
 
 	"github.com/maxjb-xyz/reverb/internal/analysis"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func TestAnalysisAPI_StatusAndRun(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/analysis.db")
+	st, err := openStore(t.TempDir() + "/analysis.db")
 	if err != nil {
 		t.Fatal(err)
 	}

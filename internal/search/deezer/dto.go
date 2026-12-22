@@ -27,6 +27,7 @@ type albumSearchDTO struct {
 	Title       string       `json:"title"`
 	CoverMedium string       `json:"cover_medium"`
 	ReleaseDate string       `json:"release_date"` // "2006-01-02"; present on artist-albums rows
+	RecordType  string       `json:"record_type"`  // "album" | "single" | "ep" | "compile"
 	Artist      artistRefDTO `json:"artist"`
 }
 
@@ -59,6 +60,7 @@ type searchArtistsResponse struct {
 
 type artistAlbumsResponse struct {
 	Data []albumSearchDTO `json:"data"`
+	Next string           `json:"next"` // set while there are more pages
 }
 
 type fullAlbumDTO struct {
@@ -66,6 +68,8 @@ type fullAlbumDTO struct {
 	Title       string       `json:"title"`
 	CoverBig    string       `json:"cover_big"`
 	ReleaseDate string       `json:"release_date"` // "2006-01-02"
+	RecordType  string       `json:"record_type"`
+	NbTracks    int          `json:"nb_tracks"`
 	Artist      artistRefDTO `json:"artist"`
 	Tracks      struct {
 		Data []trackDTO `json:"data"`

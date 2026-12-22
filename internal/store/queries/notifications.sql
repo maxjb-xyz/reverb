@@ -1,6 +1,6 @@
 -- name: CreateNotification :exec
-INSERT INTO notifications (id, user_id, type, title, body, request_id, read, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO notifications (id, user_id, type, title, body, request_id, read, created_at, data_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListNotificationsForUser :many
 SELECT * FROM notifications

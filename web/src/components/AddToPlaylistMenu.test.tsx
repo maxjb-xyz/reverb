@@ -170,4 +170,23 @@ describe('AddToPlaylistMenu', () => {
     const dialog = screen.getByRole('dialog')
     expect(document.body.contains(dialog)).toBe(true)
   })
+
+  it('offers only playlists the user can edit, with their owner', () => {
+    vi.mocked(useSyncedPlaylists).mockReturnValue({
+      data: [
+        { ...SYNCED_PLAYLISTS[0], role: 'owner', ownerName: 'me', canEdit: true },
+        { ...SYNCED_PLAYLISTS[1], role: 'collaborator', ownerName: 'bea', canEdit: true },
+        { ...SYNCED_PLAYLISTS[1], id: 'p3', name: 'Look only', role: 'viewer', ownerName: 'bea', canEdit: false },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useSyncedPlaylists>)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter><AddToPlaylistMenu track={TEST_TRACK} onClose={() => {}} /></MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('button', { name: 'Add to Chill Mix' })).toHaveTextContent(/^Chill Mix10 tracks$/)
+    expect(screen.getByRole('button', { name: 'Add to Road Trip' })).toHaveTextContent('By bea · 5 tracks')
+    expect(screen.queryByRole('button', { name: 'Add to Look only' })).toBeNull()
+  })
 })

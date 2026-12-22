@@ -9,7 +9,12 @@ import Artist from './Artist'
 
 vi.mock('../lib/useAlbumPalette', () => ({ useAlbumPalette: vi.fn(() => null) }))
 
-// "Fans also like" and the radio button have their own tests.
+// "Fans also like", the radio button and the follow button have their own tests.
+vi.mock('../components/follow/FollowButton', () => ({
+  FollowButton: ({ source, id, name }: { source: string; id: string; name: string }) => (
+    <button type="button" data-testid="follow-button">{`${source}:${id}:${name}`}</button>
+  ),
+}))
 vi.mock('../components/radio/FansAlsoLike', () => ({
   FansAlsoLike: ({ artist }: { artist: string }) => <div data-testid="fans-also-like-stub">{artist}</div>,
 }))
@@ -178,6 +183,11 @@ describe('Artist page', () => {
 
     // Default: user without request permission
     setAuth([])
+  })
+
+  it('has a heart for the artist', () => {
+    wrapper(<Artist />)
+    expect(screen.getByRole('button', { name: 'Like Radiohead' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('renders loading skeleton while fetching', () => {
@@ -733,6 +743,11 @@ describe('Artist page', () => {
   })
 
   // ── Task 13: Artist per-entity stat strip ──────────────────────────────────
+
+  it('has a follow button for the artist on the page', () => {
+    wrapper(<Artist />)
+    expect(screen.getByTestId('follow-button').textContent).toBe('spotify:ar-radiohead:Radiohead')
+  })
 
   it('stat strip renders play count and listened time when artist has history', async () => {
     vi.mocked(statsApi.entity).mockResolvedValue({

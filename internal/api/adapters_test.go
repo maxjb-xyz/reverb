@@ -12,7 +12,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/download/lidarr"
 	"github.com/maxjb-xyz/reverb/internal/download/spotdl"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
@@ -22,7 +21,7 @@ var errFakeConn = errors.New("connection refused")
 // downloader registry, backed by a temp store with an authed session.
 func downloaderTestServer(t *testing.T) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/dl.db")
+	st, err := openStore(t.TempDir() + "/dl.db")
 	if err != nil {
 		t.Fatal(err)
 	}

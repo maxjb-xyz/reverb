@@ -56,7 +56,7 @@ func (f *fakeScrobbler) Scrobble(_ context.Context, _ scrobble.Creds, _ []scrobb
 
 func scrobbleTestServer(t *testing.T, sc scrobble.Scrobbler, cfg func() scrobble.Creds) (*Server, *http.Cookie, string, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/scrobble.db")
+	st, err := openStore(t.TempDir() + "/scrobble.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestScrobbleLinks_Unauth(t *testing.T) {
 
 // TestScrobbleLinks_NilDep503 verifies that nil Scrobble dep returns 503.
 func TestScrobbleLinks_NilDep503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/scr-nil.db")
+	st, err := openStore(t.TempDir() + "/scr-nil.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +405,7 @@ func TestAuthURL_Unauth(t *testing.T) {
 
 // TestAuthURL_NilDep503 verifies 503 when Scrobble dep is nil.
 func TestAuthURL_NilDep503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/scr-nil2.db")
+	st, err := openStore(t.TempDir() + "/scr-nil2.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +549,7 @@ func TestNowPlaying_Unauth(t *testing.T) {
 
 // TestNowPlaying_NilDep503 verifies 503 when Scrobble dep is nil.
 func TestNowPlaying_NilDep503(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/scr-nil3.db")
+	st, err := openStore(t.TempDir() + "/scr-nil3.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,15 +583,16 @@ func TestPlays_LinkedUserEnqueuesScrobble(t *testing.T) {
 	// Seed an active link for the owner so Enqueue does not no-op.
 	seedLink(t, st, ownerID)
 
-	body := `{
+	// Recent: Last.fm refuses plays older than two weeks, so those are not queued.
+	body := fmt.Sprintf(`{
 		"Title": "Hurt",
 		"Artist": "Johnny Cash",
 		"Album": "American IV",
 		"DurationMs": 218000,
 		"MsPlayed": 218000,
 		"Completed": true,
-		"PlayedAt": 1719000000
-	}`
+		"PlayedAt": %d
+	}`, time.Now().Unix()-300)
 	rec := do(t, srv, cookie, http.MethodPost, "/api/v1/plays", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /plays = %d, want 200; body: %s", rec.Code, rec.Body.String())

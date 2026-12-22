@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -11,13 +11,21 @@ import {
   removeSyncedTrack,
   uploadPlaylistCover,
   reorderSyncedTracks,
+  copyPlaylist,
+  leavePlaylist,
 } from '../lib/syncedPlaylistApi'
 import type { TrackOrderEntry } from '../lib/syncedPlaylistApi'
 import { TrackRow } from '../components/ui/TrackRow'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Toggle, Select, Icon, ConfirmDialog } from '../components/ui'
 import { PortalMenu } from '../components/PortalMenu'
+import { MenuItem } from '../components/MenuItem'
+import { MoveHandle } from '../components/playlist/MoveHandle'
+import { SharePlaylistDialog } from '../components/playlist/SharePlaylistDialog'
+import { QueueMenuItems } from '../components/QueueMenu'
 import type { ExternalResult, ExternalTrackRef, AlbumDetailTrack, Track } from '../lib/types'
+import { externalLikeRef } from '../lib/likesApi'
+import { sharedBy } from '../lib/playlistSharing'
 import { usePlayer } from '../lib/playerStore'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
@@ -95,12 +103,17 @@ export default function SyncedPlaylist() {
   // no bulk-request path here; a user without auto_approve sees no bulk-download
   // button (per-item DownloadAction on missing rows is unaffected).
   const canAutoApprove = useAuthStore((s) => s.can('auto_approve'))
+  const canCreatePlaylists = useAuthStore((s) => s.can('can_create_playlists'))
   const [bulkSubmitting, setBulkSubmitting] = useState(false)
 
   // "…" menu state
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const menuTriggerRef = useRef<HTMLDivElement>(null)
+
+  const closeShare = useCallback(() => setShareOpen(false), [])
 
   // Inline title edit state
   const [editingName, setEditingName] = useState(false)
@@ -137,8 +150,14 @@ export default function SyncedPlaylist() {
   const [coverError, setCoverError] = useState<string | null>(null)
 
   // Drag-reorder state: optimistic local ordering of track indices
-  const [trackOrder, setTrackOrder] = useState<number[] | null>(null)
+  // It holds positions in one song list, so it is void once that list changes,
+  // by our own save or by someone else's edit.
+  const [reordered, setReordered] = useState<{ list: AlbumDetailTrack[]; order: number[] } | null>(null)
+  const trackOrder = reordered && reordered.list === detail?.tracks ? reordered.order : null
   const dragSourceIdx = useRef<number | null>(null)
+  useEffect(() => {
+    dragSourceIdx.current = null
+  }, [detail?.tracks])
 
   // Seed local state from detail once it loads / changes
   useEffect(() => {
@@ -147,10 +166,9 @@ export default function SyncedPlaylist() {
     setSyncEnabled(detail.syncEnabled)
     setIntervalSec(detail.syncIntervalSec)
     setAutoDownload(detail.autoDownload)
-    setTrackOrder(null) // reset optimistic order when playlist changes
     /* eslint-enable react-hooks/set-state-in-effect */
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: re-seed only when the playlist id changes, not on every detail refresh
-  }, [detail?.id])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: re-seed when the playlist or its settings change, not on every detail refresh
+  }, [detail?.id, detail?.syncEnabled, detail?.syncIntervalSec, detail?.autoDownload])
 
   const palette = useAlbumPalette(detail?.coverUrl)
   const [heroGone, setHeroGone] = useState(false)
@@ -183,7 +201,7 @@ export default function SyncedPlaylist() {
       <EmptyState
         icon="browse"
         title="Playlist not found"
-        hint="This synced playlist may have been removed."
+        hint="It may have been removed, or it isn't shared with you anymore."
       />
     )
   }
@@ -191,6 +209,15 @@ export default function SyncedPlaylist() {
   // ── Derived data ────────────────────────────────────────────────────────────
 
   const tracks = detail.tracks ?? []
+
+  // Servers from before sharing don't send these: the playlist is the user's own.
+  const canManage = detail.canManage !== false
+  const canEditSongs = detail.mode === 'once' && detail.canEdit !== false
+  const owner = sharedBy(detail)
+  const shared = detail.visibility !== undefined && detail.visibility !== 'private'
+  // Leaving changes nothing for a viewer of a playlist everyone can see.
+  const canLeave = detail.role === 'collaborator' || (detail.role === 'viewer' && detail.visibility === 'people')
+  const addedBy = (t: AlbumDetailTrack) => (shared && t.addedBy ? `Added by ${t.addedBy.username}` : undefined)
 
   const ownedTracks: Track[] = tracks
     .filter((t) => t.state === 'full' && t.libraryTrack)
@@ -281,6 +308,31 @@ export default function SyncedPlaylist() {
     }
   }
 
+  async function handleCopy() {
+    setMenuOpen(false)
+    try {
+      const copy = await copyPlaylist(id)
+      void qc.invalidateQueries({ queryKey: ['synced-playlists'] })
+      navigate(`/playlist/${copy.id}`)
+      useToastStore.getState().push('Copied to your playlists', 'success')
+    } catch (err) {
+      console.error('Failed to copy playlist:', err)
+      useToastStore.getState().push("Couldn't copy this playlist", 'error')
+    }
+  }
+
+  async function confirmLeave() {
+    setConfirmLeaveOpen(false)
+    try {
+      await leavePlaylist(id)
+      void qc.invalidateQueries({ queryKey: ['synced-playlists'] })
+      navigate('/library')
+    } catch (err) {
+      console.error('Failed to leave playlist:', err)
+      useToastStore.getState().push("Couldn't leave this playlist", 'error')
+    }
+  }
+
   async function handleRemoveTrack(source: string, externalId: string) {
     try {
       await removeSyncedTrack(id, source, externalId)
@@ -322,20 +374,33 @@ export default function SyncedPlaylist() {
   function handleDragOver(e: React.DragEvent<HTMLDivElement>, idx: number) {
     e.preventDefault()
     const from = dragSourceIdx.current
-    if (from === null || from === idx || !detail) return
+    if (from === null || from === idx || from >= tracks.length || !detail) return
     const currentOrder = trackOrder ?? tracks.map((_, i) => i)
     const next = [...currentOrder]
     const [moved] = next.splice(from, 1)
     next.splice(idx, 0, moved)
     dragSourceIdx.current = idx
-    setTrackOrder(next)
+    setReordered({ list: detail.tracks, order: next })
   }
 
   async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault()
     dragSourceIdx.current = null
-    if (!trackOrder || !detail) return
-    const orderedTracks = trackOrder.map((i) => tracks[i])
+    if (trackOrder) await saveOrder(trackOrder)
+  }
+
+  /** Moves the song at a position in the shown order one place up or down. */
+  function moveTrack(idx: number, by: 1 | -1) {
+    if (!detail) return
+    const next = [...(trackOrder ?? tracks.map((_, i) => i))]
+    const [moved] = next.splice(idx, 1)
+    next.splice(idx + by, 0, moved)
+    setReordered({ list: detail.tracks, order: next })
+    void saveOrder(next)
+  }
+
+  async function saveOrder(positions: number[]) {
+    const orderedTracks = positions.map((i) => tracks[i])
     const order = buildTrackOrderPayload(orderedTracks)
     try {
       await reorderSyncedTracks(id, order)
@@ -344,7 +409,7 @@ export default function SyncedPlaylist() {
       console.error('Failed to reorder tracks:', err)
       useToastStore.getState().push("Couldn't save the new track order", 'error')
       // Restore server order on failure
-      setTrackOrder(null)
+      setReordered(null)
       qc.invalidateQueries({ queryKey: ['synced-playlist', id] })
     }
   }
@@ -359,17 +424,17 @@ export default function SyncedPlaylist() {
     <div className="space-y-6">
       {/* Gradient wash header */}
       <PageHero rgb={palette?.rgb} onVisibleChange={(v) => setHeroGone(!v)}>
-        <header className="relative z-10 flex items-end gap-6 pt-2">
-          {/* Cover — interactive (change-cover) for mode='once' */}
-          <div className="relative flex-none group/cover">
+        <header className="relative z-10 flex items-end gap-4 pt-2 sm:gap-6">
+          {/* Cover — interactive (change-cover) for the owner, with mode='once' */}
+          <div className="relative h-28 w-28 flex-none group/cover sm:h-52 sm:w-52">
             <Cover
               src={detail.coverUrl}
               alt={detail.name}
-              size={208}
+              size="full"
               rounded="md"
               className="shadow-cover"
             />
-            {detail.mode === 'once' && (
+            {detail.mode === 'once' && canManage && (
               <>
                 <button
                   type="button"
@@ -411,12 +476,12 @@ export default function SyncedPlaylist() {
                 </Badge>
               )}
             </div>
-            {editingName ? (
+            {editingName && canManage ? (
               <input
                 ref={nameInputRef}
                 value={nameInput}
                 aria-label="Playlist name"
-                className="text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
+                className="text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary bg-transparent border-b border-text-primary outline-none w-full truncate"
                 onChange={(e) => setNameInput(e.target.value)}
                 onBlur={() => void handleRename()}
                 onKeyDown={(e) => {
@@ -428,17 +493,25 @@ export default function SyncedPlaylist() {
               />
             ) : (
               <h1
-                className="text-4xl font-black leading-tight tracking-tight text-text-primary truncate cursor-pointer hover:opacity-80 transition-opacity"
-                onClick={() => {
-                  setNameInput(detail.name)
-                  setEditingName(true)
-                }}
-                title="Click to rename"
+                className={[
+                  'text-3xl sm:text-4xl font-black leading-tight tracking-tight text-text-primary truncate',
+                  canManage ? 'cursor-pointer hover:opacity-80 transition-opacity' : '',
+                ].join(' ')}
+                onClick={
+                  canManage
+                    ? () => {
+                      setNameInput(detail.name)
+                      setEditingName(true)
+                    }
+                    : undefined
+                }
+                title={canManage ? 'Click to rename' : undefined}
               >
                 {detail.name}
               </h1>
             )}
             <div className="mt-2 text-sm text-text-secondary flex flex-wrap items-center gap-x-1">
+              {owner && <span>By {owner} ·</span>}
               <span>
                 {detail.source === 'local'
                   ? `${detail.totalCount} song${detail.totalCount !== 1 ? 's' : ''}`
@@ -446,6 +519,9 @@ export default function SyncedPlaylist() {
               </span>
               {detail.source !== 'local' && missingCount > 0 && (
                 <span className="text-accent">· {missingCount} missing</span>
+              )}
+              {shared && (
+                <span>· {detail.visibility === 'everyone' ? 'Shared with everyone' : owner ? 'Shared with you' : 'Shared with people'}</span>
               )}
             </div>
             {detail.source === 'spotify' && detail.mode === 'synced' && (
@@ -464,7 +540,7 @@ export default function SyncedPlaylist() {
                 <Icon name="play" className="w-5 h-5 mr-1" />
                 Play
               </Button>
-              {canAutoApprove && missingCount > 0 && (
+              {canAutoApprove && (!shared || canCreatePlaylists) && missingCount > 0 && (
                 <Button
                   variant="secondary"
                   size="md"
@@ -475,7 +551,7 @@ export default function SyncedPlaylist() {
                   {bulkSubmitting ? 'Starting downloads…' : `Download all missing · ${missingCount}`}
                 </Button>
               )}
-              {detail.mode !== 'once' && (
+              {detail.mode !== 'once' && canManage && (
                 <Button
                   variant="secondary"
                   size="md"
@@ -500,9 +576,26 @@ export default function SyncedPlaylist() {
                   onClose={() => setMenuOpen(false)}
                   label="Synced playlist options"
                   widthClass="w-72"
+                  keyboard
                 >
+                  <div className="border-b border-border-subtle p-1">
+                    <QueueMenuItems tracks={ownedTracks} onDone={() => setMenuOpen(false)} />
+                  </div>
+                  {(detail.canManage || canCreatePlaylists || canLeave) && (
+                    <div className="border-b border-border-subtle p-1">
+                      {detail.canManage && (
+                        <MenuItem onSelect={() => { setMenuOpen(false); setShareOpen(true) }}>Share</MenuItem>
+                      )}
+                      {canCreatePlaylists && (
+                        <MenuItem onSelect={() => void handleCopy()}>Make a copy</MenuItem>
+                      )}
+                      {canLeave && (
+                        <MenuItem onSelect={() => { setMenuOpen(false); setConfirmLeaveOpen(true) }}>Leave playlist</MenuItem>
+                      )}
+                    </div>
+                  )}
                   {/* Schedule settings panel — hidden for one-time imports */}
-                  {detail.mode !== 'once' && (
+                  {detail.mode !== 'once' && canManage && (
                     <div className="px-4 py-3 space-y-3 border-b border-border-subtle">
                       <p className="text-xs font-semibold uppercase tracking-widest text-text-muted">
                         Schedule
@@ -531,27 +624,32 @@ export default function SyncedPlaylist() {
                           }}
                         />
                       </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-sm text-text-primary">Auto-download missing</span>
-                        <Toggle
-                          checked={effectiveAutoDownload}
-                          label="Auto-download missing"
-                          onChange={(v) => {
-                            setAutoDownload(v)
-                            void handleUpdateSettings({ autoDownload: v })
-                          }}
-                        />
-                      </div>
+                      {/* Turning it on needs auto_approve. */}
+                      {(canAutoApprove || effectiveAutoDownload) && (
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-sm text-text-primary">Auto-download missing</span>
+                          <Toggle
+                            checked={effectiveAutoDownload}
+                            label="Auto-download missing"
+                            onChange={(v) => {
+                              setAutoDownload(v)
+                              void handleUpdateSettings({ autoDownload: v })
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void handleDelete()}
-                    className="flex w-full items-center gap-3 rounded-b-xl px-4 py-2.5 text-sm text-text-primary hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    Remove
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleDelete()}
+                      className="flex w-full items-center gap-3 rounded-b-xl px-4 py-2.5 text-sm text-text-primary hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </PortalMenu>
               )}
             </div>
@@ -564,16 +662,15 @@ export default function SyncedPlaylist() {
       <div className="rvb-stagger space-y-0.5">
         {(trackOrder ?? tracks.map((_, i) => i)).map((origIdx, displayIdx) => {
           const t = tracks[origIdx]
-          const isDraggable = detail.mode === 'once'
+          const isDraggable = canEditSongs
 
           const dragHandle = isDraggable
             ? (
-              <div
-                aria-label="Drag to reorder"
-                className="opacity-0 group-hover:opacity-100 flex items-center px-1 text-text-muted cursor-grab active:cursor-grabbing focus-visible:opacity-100 transition-opacity"
-              >
-                <Icon name="grip" className="text-base" />
-              </div>
+              <MoveHandle
+                title={t.title}
+                onUp={displayIdx > 0 ? () => moveTrack(displayIdx, -1) : undefined}
+                onDown={displayIdx < tracks.length - 1 ? () => moveTrack(displayIdx, 1) : undefined}
+              />
             )
             : undefined
 
@@ -605,11 +702,11 @@ export default function SyncedPlaylist() {
                     albumTo={t.albumExternalId ? `/album/spotify/${t.albumExternalId}` : undefined}
                     right={
                       <div className="flex items-center gap-1 group">
-                        {detail.mode === 'once' && t.key && (
+                        {canEditSongs && t.key && (
                           <button
                             type="button"
                             aria-label={`Remove ${t.title} from playlist`}
-                            className="opacity-0 group-hover:opacity-100 transition-opacity rounded p-1 text-text-muted hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            className="md:opacity-0 md:group-hover:opacity-100 transition-opacity rounded p-1 text-text-muted hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             onClick={(e) => { e.stopPropagation(); void handleRemoveTrack(t.key!.source, t.key!.externalId) }}
                           >
                             <Icon name="x" className="text-xs" />
@@ -617,11 +714,12 @@ export default function SyncedPlaylist() {
                         )}
                         <Badge kind="in-library">
                           <Icon name="check" className="text-xs" />
-                          In Library
+                          <span className="sr-only sm:not-sr-only">In Library</span>
                         </Badge>
                       </div>
                     }
-                    rightWidth={detail.mode === 'once' ? '156px' : '120px'}
+                    rightWidth={canEditSongs ? '156px' : '120px'}
+                    caption={addedBy(t)}
                   />
                 </div>
               </div>
@@ -667,11 +765,11 @@ export default function SyncedPlaylist() {
           const right = (t.key || downloadAction)
             ? (
               <div className="flex items-center gap-1 group">
-                {detail.mode === 'once' && t.key && (
+                {canEditSongs && t.key && (
                   <button
                     type="button"
                     aria-label={`Remove ${t.title} from playlist`}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity rounded p-1 text-text-muted hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="md:opacity-0 md:group-hover:opacity-100 transition-opacity rounded p-1 text-text-muted hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     onClick={(e) => { e.stopPropagation(); void handleRemoveTrack(t.key!.source, t.key!.externalId) }}
                   >
                     <Icon name="x" className="text-xs" />
@@ -690,10 +788,16 @@ export default function SyncedPlaylist() {
                   index={origIdx}
                   onPlay={() => {}}
                   coverSrc={t.coverUrl ?? detail.coverUrl}
+                  likeRef={
+                    t.externalRef
+                      ? externalLikeRef({ ...refToExternalResult(t.externalRef, t.album ?? ''), artist: t.externalRef.artist || t.artist, coverUrl: t.coverUrl })
+                      : undefined
+                  }
                   artistNode={missingArtistNode}
                   albumNode={missingAlbumNode}
                   right={right}
-                  rightWidth={right ? (detail.mode === 'once' ? '156px' : '120px') : undefined}
+                  rightWidth={right ? (canEditSongs ? '156px' : '120px') : undefined}
+                  caption={addedBy(t)}
                 />
               </div>
             </div>
@@ -706,11 +810,28 @@ export default function SyncedPlaylist() {
       <ConfirmDialog
         open={confirmRemoveOpen}
         title={`Remove "${detail.name}"?`}
-        body="The playlist is removed from Reverb. Music already in your library stays."
+        body={
+          shared
+            ? 'The playlist is removed for everyone it is shared with. Music already in the library stays.'
+            : 'The playlist is removed from Reverb. Music already in your library stays.'
+        }
         confirmLabel="Remove"
         onCancel={() => setConfirmRemoveOpen(false)}
         onConfirm={() => void confirmDelete()}
       />
+      <ConfirmDialog
+        open={confirmLeaveOpen}
+        title={`Leave "${detail.name}"?`}
+        body={
+          detail.visibility === 'everyone'
+            ? "You can still listen to it, but you can't edit it anymore. Songs you added stay."
+            : 'It disappears from your library until its owner shares it with you again. Songs you added stay.'
+        }
+        confirmLabel="Leave"
+        onCancel={() => setConfirmLeaveOpen(false)}
+        onConfirm={() => void confirmLeave()}
+      />
+      {shareOpen && detail.canManage && <SharePlaylistDialog playlist={detail} onClose={closeShare} />}
     </div>
   )
 }

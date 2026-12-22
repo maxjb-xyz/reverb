@@ -53,3 +53,14 @@ func TestExternalResultOmitsNilMatch(t *testing.T) {
 		t.Fatalf("nil Match must be omitted, got %v", m)
 	}
 }
+
+func TestCleanReleaseDate(t *testing.T) {
+	for in, want := range map[string]string{
+		"2027-03-01": "2027-03-01", "2027-03": "2027-03", "2027": "2027",
+		"0000-00-00": "", "0000": "", "": "", "2027-02-30": "", "soon": "", "2027-03-01T00:00:00Z": "",
+	} {
+		if got := CleanReleaseDate(in); got != want {
+			t.Errorf("CleanReleaseDate(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

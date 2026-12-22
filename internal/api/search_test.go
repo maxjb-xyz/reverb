@@ -12,7 +12,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/search"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 // fakeAgg emits a fixed set of envelopes then closes the channel.
@@ -35,7 +34,7 @@ func (f fakeAgg) Stream(ctx context.Context, q string, t core.EntityType) <-chan
 
 func searchTestServer(t *testing.T, agg Streamer) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,12 +7,12 @@ import { AccentSwatches } from './AccentSwatches'
 const mockMutate = vi.fn()
 
 vi.mock('../lib/settingsApi', () => ({
-  useSettings: vi.fn(() => ({ data: { accentColor: '#F0354B', dynamicBackground: true } })),
+  useAppearance: vi.fn(() => ({ data: { accentColor: '#F0354B', dynamicBackground: true } })),
   useUpdateSettings: vi.fn(() => ({ mutate: mockMutate })),
   applyAccent: vi.fn(),
 }))
 
-import { useSettings, applyAccent } from '../lib/settingsApi'
+import { useAppearance, applyAccent } from '../lib/settingsApi'
 
 function wrap(ui: ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -21,7 +21,7 @@ function wrap(ui: ReactElement) {
 
 describe('AccentSwatches', () => {
   beforeEach(() => {
-    vi.mocked(useSettings).mockReturnValue({ data: { accentColor: '#F0354B', dynamicBackground: true } } as ReturnType<typeof useSettings>)
+    vi.mocked(useAppearance).mockReturnValue({ data: { accentColor: '#F0354B', dynamicBackground: true } } as ReturnType<typeof useAppearance>)
     mockMutate.mockClear()
   })
   afterEach(() => vi.clearAllMocks())
@@ -80,7 +80,7 @@ describe('AccentSwatches', () => {
   })
 
   it('reflects a non-preset active color from settings', () => {
-    vi.mocked(useSettings).mockReturnValue({ data: { accentColor: '#7C6AF7', dynamicBackground: true } } as ReturnType<typeof useSettings>)
+    vi.mocked(useAppearance).mockReturnValue({ data: { accentColor: '#7C6AF7', dynamicBackground: true } } as ReturnType<typeof useAppearance>)
     wrap(<AccentSwatches />)
     const indigoBtn = screen.getByRole('button', { name: /indigo/i })
     expect(indigoBtn).toHaveAttribute('aria-pressed', 'true')
@@ -89,7 +89,7 @@ describe('AccentSwatches', () => {
   })
 
   it('initializes custom hex input to current accent when it is not a preset', () => {
-    vi.mocked(useSettings).mockReturnValue({ data: { accentColor: '#123456', dynamicBackground: true } } as ReturnType<typeof useSettings>)
+    vi.mocked(useAppearance).mockReturnValue({ data: { accentColor: '#123456', dynamicBackground: true } } as ReturnType<typeof useAppearance>)
     wrap(<AccentSwatches />)
     fireEvent.click(screen.getByRole('button', { name: /custom accent color/i }))
     const input = screen.getByPlaceholderText('#000000') as HTMLInputElement

@@ -8,6 +8,7 @@ import { postDownload, reqFromResult } from '../lib/downloadApi'
 import { useDownloads } from '../lib/downloadStore'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
+import { BrowseTiles } from '../components/library/BrowseTiles'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -21,6 +22,7 @@ import {
   Skeleton,
 } from '../components/ui'
 import type { SourceStatus } from '../lib/everywhereStore'
+import { externalLikeRef } from '../lib/likesApi'
 import type { DownloadJob, ExternalResult, EnvelopeStatus, Track } from '../lib/types'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useDebouncedValue } from '../lib/useDebouncedValue'
@@ -206,7 +208,8 @@ export default function Search() {
 
   // Everywhere mode: SSE stream via reducer (transport stays entirely in useEverywhere)
   const [attempt, setAttempt] = useState(0)
-  const everywhere = useEverywhere(debouncedQ, 'track', debouncedQ.trim() !== '', attempt)
+  // Sources answer for one kind at a time, so a tab asks for its own.
+  const everywhere = useEverywhere(debouncedQ, resultFilter === 'all' ? 'track' : resultFilter, debouncedQ.trim() !== '', attempt)
 
   const libTracks = lib.data?.tracks ?? []
   const libAlbums = lib.data?.albums ?? []
@@ -218,6 +221,13 @@ export default function Search() {
   const playlists = everywhere.playlists.filter((result) => isVisibleSource(result.source))
   const libraryTrackKeys = new Set(libTracks.map((track) => dedupKey({ isrc: track.isrc, artist: track.artist, title: track.title } as ExternalResult)))
   const externalTracks = tracks.filter((result) => result.match?.status !== 'in_library' && !libraryTrackKeys.has(dedupKey(result)))
+  const found = {
+    track: libTracks.length + externalTracks.length,
+    album: libAlbums.length + albums.length,
+    artist: libArtists.length + artists.length,
+    playlist: playlists.length,
+  }
+  const foundCount = resultFilter === 'all' ? found.track + found.album + found.artist + found.playlist : found[resultFilter]
 
   function toggleSource(source: string) {
     setHiddenSources((current) => {
@@ -237,13 +247,17 @@ export default function Search() {
 
         <PageHeader title="Search" />
 
-        <div className="py-12">
-          <EmptyState
-            icon="search"
-            title="Find your music"
-            hint="Type an artist, album, or track name to search your library or discover new music everywhere."
-          />
-        </div>
+        <BrowseTiles
+          fallback={
+            <div className="py-12">
+              <EmptyState
+                icon="search"
+                title="Find your music"
+                hint="Type an artist, album, or track name to search your library or discover new music everywhere."
+              />
+            </div>
+          }
+        />
       </div>
     )
   }
@@ -255,7 +269,7 @@ export default function Search() {
 
       <PageHeader title={<>Results for &ldquo;{q}&rdquo;</>} />
 
-      {!lib.isFetching && libTracks.length === 0 && libAlbums.length === 0 && libArtists.length === 0 && lib.isFetched && everywhere.status === 'done' && externalTracks.length === 0 && albums.length === 0 && artists.length === 0 && playlists.length === 0 && (
+      {!lib.isFetching && lib.isFetched && everywhere.status === 'done' && foundCount === 0 && (
         <EmptyState
           icon="search"
           title="No results"
@@ -349,6 +363,7 @@ export default function Search() {
                   <TrackRow
                     key={`${r.source}:${r.externalId}`}
                     track={displayTrack}
+                    likeRef={syntheticTrack ? undefined : externalLikeRef(r)}
                     coverSrc={r.coverUrl || undefined}
                     rightWidth="8.5rem"
                     active={!!matchedId && currentTrackId === matchedId}
@@ -415,6 +430,7 @@ export default function Search() {
                 key={`${a.source}:${a.externalId}`}
                 title={a.title}
                 subtitle={a.artist}
+                coverSrc={a.coverUrl || undefined}
                 onClick={() => navigate(`/album/${a.source}/${a.externalId}`)}
                 badge={
                   a.match?.status === 'in_library' ? (
@@ -466,6 +482,7 @@ export default function Search() {
               <MediaCard
                 key={`${r.source}:${r.externalId}`}
                 title={r.title}
+                coverSrc={r.coverUrl || undefined}
                 rounded="full"
                 onClick={() => navigate(`/artist/${r.source}/${r.externalId}`)}
               />

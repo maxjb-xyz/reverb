@@ -50,7 +50,13 @@ _The web player — queue, shuffle, repeat, seek, and keyboard shortcuts._
 - Unified library browsing (artists / albums / playlists) backed by a
   Subsonic/Navidrome server.
 - Gapless-feeling web player with queue, shuffle, repeat, seek, and keyboard
-  shortcuts.
+  shortcuts, plus Play next, a sleep timer, an equalizer and volume
+  normalization.
+- Likes and a Liked Songs page, and followed artists with new-release alerts.
+- Playlists you can share with other people on the server, to view or edit
+  together.
+- Typo-tolerant library search, and browsing by genre, mood and decade.
+- Selectable streaming quality, for slower or metered connections.
 - Live synced lyrics from local LRC files or LRCLIB, with an in-player preview,
   fullscreen view, synchronized scrolling, and click-to-seek.
 - "Search Everywhere" with live per-source streaming (SSE) and library matching
@@ -62,6 +68,8 @@ _The web player — queue, shuffle, repeat, seek, and keyboard shortcuts._
   custom mixes, and Discover Weekly, which downloads new music ahead of time and
   keeps what you add to a playlist (configurable). Optional audio analysis on a
   GPU adds "sounds like" picks; see [sidecar/analysis](sidecar/analysis/README.md).
+- A documented API for native clients, with device logins, library sync and
+  offline play reporting; see [docs/api-clients.md](docs/api-clients.md).
 - Pluggable adapters (library / search / downloader) configured in-app, with a
   first-run setup wizard.
 - Single static binary, SPA embedded; ships as one Docker image (Python3 +
@@ -130,6 +138,8 @@ Reverb is configured by flags, environment variables, and the in-app Settings UI
 | `REVERB_VOICE_THREADS` | CPU threads the built-in DJ voice may use (default half the cores, at most 4) |
 | `REVERB_LIBRARY_PASSWORD` | Subsonic/Navidrome library adapter password (overrides stored config) |
 | `REVERB_SPOTDL_PATH` | Path to the spotDL binary. Defaults to the bundled one; rarely needed |
+| `REVERB_TRANSCODE_CACHE_MB` | Disk space for the smaller copies made for the High, Normal and Low streaming qualities, in megabytes; defaults to `2048` (about 400 songs at Normal). The least recently played go first. They live in `transcodes/` beside the database and are safe to delete. `0` turns them off, so every quality streams the original file |
+| `REVERB_FFMPEG_PATH` | Path to ffmpeg, used for those copies and the Discord bot. Defaults to the bundled one; rarely needed |
 | `REVERB_NAVIDROME_BIN` | Path to the Navidrome binary for bundled library mode. Defaults to the bundled one; rarely needed |
 | `REVERB_NAVIDROME_LISTEN_ADDRESS` | Address for bundled Navidrome. Defaults to `127.0.0.1` inside the container; set to `0.0.0.0` only when deliberately sharing it through a private Docker network or localhost-only port mapping. |
 
@@ -175,7 +185,8 @@ Reverb is a **modular monolith**: a single Go binary organized around clean
 binary at build time (`-tags prod`). State and events flow through an in-process
 EventBus that backs both the WebSocket and the download manager. The full design
 rationale follows those explicit adapter boundaries and the package-level tests.
-The HTTP API is documented in OpenAPI, served live at `/api/v1/openapi.yaml`.
+The HTTP API is documented in OpenAPI, served live at `/api/v1/openapi.yaml`. To
+build an app on it, start with [docs/api-clients.md](docs/api-clients.md).
 
 ## Development & contributing
 

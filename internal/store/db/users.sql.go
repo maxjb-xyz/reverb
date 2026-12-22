@@ -145,7 +145,7 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 	return err
 }
 
-const setUserPassword = `-- name: SetUserPassword :exec
+const setUserPassword = `-- name: SetUserPassword :execrows
 UPDATE users SET password_hash = ?, updated_at = unixepoch() WHERE id = ?
 `
 
@@ -154,9 +154,12 @@ type SetUserPasswordParams struct {
 	ID           string `json:"id"`
 }
 
-func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
-	_, err := q.db.ExecContext(ctx, setUserPassword, arg.PasswordHash, arg.ID)
-	return err
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setUserPassword, arg.PasswordHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setUsername = `-- name: SetUsername :exec

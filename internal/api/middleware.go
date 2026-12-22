@@ -20,23 +20,38 @@ func currentUser(r *http.Request) (auth.CurrentUser, bool) {
 	return cu, ok
 }
 
+// tokenFromRequest returns the session token. A bearer token wins over a
+// cookie: an app sends it on purpose, while a cookie may just be lying around.
 func (s *Server) tokenFromRequest(r *http.Request) string {
+	if t := bearerToken(r); t != "" {
+		return t
+	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		return c.Value
-	}
-	const p = "Bearer "
-	if h := r.Header.Get("Authorization"); len(h) > len(p) && h[:len(p)] == p {
-		return h[len(p):]
 	}
 	return ""
 }
 
+// bearerToken returns the token in "Authorization: Bearer ...", or "".
+func bearerToken(r *http.Request) string {
+	scheme, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(tok)
+}
+
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cu, err := s.deps.Auth.ResolveSession(r.Context(), s.tokenFromRequest(r))
+		tok := s.tokenFromRequest(r)
+		cu, renewed, err := s.deps.Auth.Authenticate(r.Context(), tok)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
+		}
+		// The session was just extended, so the browser's cookie must last as long.
+		if renewed && bearerToken(r) == "" {
+			s.setSessionCookie(w, r, tok)
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, cu)
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -74,7 +89,7 @@ func cookieSecure(r *http.Request) bool {
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	maxAge := 30 * 24 * 3600
+	maxAge := int(auth.SessionTTL.Seconds())
 	if token == "" {
 		maxAge = -1 // delete the cookie
 	}

@@ -50,6 +50,13 @@ type Querier interface {
 	RepointTasteSignals(ctx context.Context, arg db.RepointTasteSignalsParams) error
 	RepointTrackFeedback(ctx context.Context, arg db.RepointTrackFeedbackParams) error
 	DeleteTrackFeedbackFor(ctx context.Context, targetKey string) error
+	// Track likes follow the winner too, and the likes change feed reports it.
+	BumpLikeSeqForTrack(ctx context.Context, targetKey string) error
+	TombstoneTrackLikes(ctx context.Context, arg db.TombstoneTrackLikesParams) error
+	RepointTrackLikes(ctx context.Context, arg db.RepointTrackLikesParams) error
+	DeleteTrackLikesFor(ctx context.Context, targetKey string) error
+	DeleteTrackTombstonesOfLiked(ctx context.Context, targetKey string) error
+	DeleteFeedbackOfLiked(ctx context.Context, targetKey string) error
 }
 
 // Service mints and resolves catalog IDs.

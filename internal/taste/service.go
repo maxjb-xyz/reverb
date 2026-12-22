@@ -2,12 +2,15 @@ package taste
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/catalog"
+	"github.com/maxjb-xyz/reverb/internal/report"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 )
 
@@ -23,7 +26,8 @@ var ErrInvalid = errors.New("taste: invalid input")
 
 // Querier is the slice of *db.Queries the service needs.
 type Querier interface {
-	InsertListenEvent(ctx context.Context, arg db.InsertListenEventParams) error
+	InTx(ctx context.Context, fn func(*db.Queries) error) error
+	GetClientReceipt(ctx context.Context, arg db.GetClientReceiptParams) (string, error)
 	ListListenEventsSince(ctx context.Context, arg db.ListListenEventsSinceParams) ([]db.ListListenEventsSinceRow, error)
 	EarliestListenEvent(ctx context.Context, userID string) (int64, error)
 	ListPlaysForTaste(ctx context.Context, arg db.ListPlaysForTasteParams) ([]db.ListPlaysForTasteRow, error)
@@ -32,6 +36,13 @@ type Querier interface {
 	UpsertTasteFeedback(ctx context.Context, arg db.UpsertTasteFeedbackParams) error
 	DeleteTasteFeedback(ctx context.Context, arg db.DeleteTasteFeedbackParams) error
 	ListTasteFeedback(ctx context.Context, userID string) ([]db.ListTasteFeedbackRow, error)
+	ListAllLikes(ctx context.Context, userID string) ([]db.Like, error)
+}
+
+// Likes removes the like that a thumbs-down contradicts. *likes.Service
+// satisfies it.
+type Likes interface {
+	ClearDisliked(ctx context.Context, userID, kind, key, libraryID string) error
 }
 
 // CanonicalMinter mints catalog IDs. *catalog.Service satisfies it.
@@ -61,6 +72,9 @@ type ListenInput struct {
 	ContextKind string `json:"contextKind,omitempty"`
 	ContextID   string `json:"contextId,omitempty"`
 	StartedAt   int64  `json:"startedAt,omitempty"` // unix seconds; 0 = now
+	// ClientID is the client's own id for this listen. Optional; it makes
+	// sending the listen again safe (see RecordListenOnce).
+	ClientID string `json:"clientId,omitempty"`
 }
 
 // FeedbackInput is a thumbs-down request. Kind "track" needs the track's
@@ -82,6 +96,7 @@ type Service struct {
 	cat   CanonicalMinter
 	now   func() time.Time
 	idgen func() string
+	likes Likes // may be nil
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -91,6 +106,12 @@ type Service struct {
 func NewService(q Querier, cat CanonicalMinter, now func() time.Time, idgen func() string) *Service {
 	return &Service{q: q, cat: cat, now: now, idgen: idgen, cache: map[string]cached{}}
 }
+
+// SetLikes connects the likes service. Call it before serving requests.
+func (s *Service) SetLikes(l Likes) { s.likes = l }
+
+// Invalidate drops a user's cached profile, after their likes changed.
+func (s *Service) Invalidate(userID string) { s.invalidate(userID) }
 
 func (s *Service) invalidate(userID string) {
 	s.mu.Lock()
@@ -113,40 +134,103 @@ func (s *Service) canonical(ctx context.Context, t TrackRef) (string, error) {
 
 // RecordListen stores one listen outcome.
 func (s *Service) RecordListen(ctx context.Context, userID string, in ListenInput) error {
+	_, _, err := s.RecordListenOnce(ctx, userID, in)
+	return err
+}
+
+// RecordListenOnce is RecordListen that also returns the stored listen's id.
+// With in.ClientID set the call is safe to repeat, also concurrently: later
+// calls store nothing and return the first one's id with repeat = true. The id
+// belongs to userID: another user's identical id is a different listen.
+func (s *Service) RecordListenOnce(ctx context.Context, userID string, in ListenInput) (id string, repeat bool, err error) {
 	if strings.TrimSpace(in.Title) == "" || in.MsPlayed < 0 {
-		return ErrInvalid
+		return "", false, ErrInvalid
 	}
 	outcome, ok := NormalizeOutcome(in.Outcome, in.MsPlayed, in.DurationMs)
 	if !ok {
-		return ErrInvalid
+		return "", false, ErrInvalid
+	}
+	now := s.now()
+	key := db.GetClientReceiptParams{UserID: userID, Kind: report.KindListen, ClientID: in.ClientID}
+	if in.ClientID != "" {
+		if in.StartedAt, err = checkListen(in, now); err != nil {
+			return "", false, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		ref, err := s.q.GetClientReceipt(ctx, key)
+		if err == nil {
+			return ref, true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
 	}
 	cid, err := s.canonical(ctx, in.TrackRef)
 	if err != nil {
-		return err
+		return "", false, err
 	}
-	now := s.now().Unix()
 	started := in.StartedAt
-	if started <= 0 || started > now {
-		started = now
+	if started <= 0 || started > now.Unix() {
+		started = now.Unix()
 	}
-	err = s.q.InsertListenEvent(ctx, db.InsertListenEventParams{
-		ID:             s.idgen(),
-		UserID:         userID,
-		CatalogID:      cid,
-		LibraryTrackID: in.LibraryTrackID,
-		ArtistKey:      ArtistKey(in.Artist),
-		StartedAt:      started,
-		MsPlayed:       int64(in.MsPlayed),
-		DurationMs:     int64(in.DurationMs),
-		Outcome:        outcome,
-		ContextKind:    clip(in.ContextKind, 32),
-		ContextID:      clip(in.ContextID, 200),
-		CreatedAt:      now,
+	id = s.idgen()
+	err = s.q.InTx(ctx, func(q *db.Queries) error {
+		if in.ClientID != "" {
+			n, err := q.InsertClientReceipt(ctx, db.InsertClientReceiptParams{
+				UserID: userID, Kind: report.KindListen, ClientID: in.ClientID, RefID: id, CreatedAt: now.Unix(),
+			})
+			if err != nil {
+				return err
+			}
+			if n == 0 { // a concurrent request got there first
+				repeat = true
+				return nil
+			}
+		}
+		return q.InsertListenEvent(ctx, db.InsertListenEventParams{
+			ID:             id,
+			UserID:         userID,
+			CatalogID:      cid,
+			LibraryTrackID: in.LibraryTrackID,
+			ArtistKey:      ArtistKey(in.Artist),
+			StartedAt:      started,
+			MsPlayed:       int64(in.MsPlayed),
+			DurationMs:     int64(in.DurationMs),
+			Outcome:        outcome,
+			ContextKind:    clip(in.ContextKind, 32),
+			ContextID:      clip(in.ContextID, 200),
+			CreatedAt:      now.Unix(),
+		})
 	})
-	if err == nil {
-		s.invalidate(userID)
+	if err != nil {
+		return "", false, err
 	}
-	return err
+	if repeat {
+		id, err = s.q.GetClientReceipt(ctx, key)
+		return id, err == nil, err
+	}
+	s.invalidate(userID)
+	return id, false, nil
+}
+
+// checkListen validates a listen that carries a client id and returns the start
+// time to store (0 = now).
+func checkListen(in ListenInput, now time.Time) (int64, error) {
+	if !report.ValidID(in.ClientID) {
+		return 0, errors.New("bad client id")
+	}
+	if err := report.CheckText(in.LibraryTrackID, in.Title, in.Artist, in.Album, in.ISRC, in.Source, in.ExternalID); err != nil {
+		return 0, err
+	}
+	if err := report.CheckMs(in.DurationMs); err != nil {
+		return 0, err
+	}
+	if err := report.CheckMs(in.MsPlayed); err != nil {
+		return 0, err
+	}
+	if in.StartedAt == 0 {
+		return 0, nil
+	}
+	return report.CheckTime(in.StartedAt, now)
 }
 
 // RecordSignal stores a playlist add / download / request. With an empty
@@ -182,7 +266,8 @@ func (s *Service) RecordSignal(ctx context.Context, userID, kind string, t Track
 	return err
 }
 
-// SetFeedback records a thumbs-down and returns the stored row.
+// SetFeedback records a thumbs-down and returns the stored row. It also
+// removes the user's like of the same track or artist.
 func (s *Service) SetFeedback(ctx context.Context, userID string, in FeedbackInput) (Feedback, error) {
 	f := Feedback{TargetKind: in.TargetKind, CreatedAt: s.now().Unix()}
 	switch in.TargetKind {
@@ -217,6 +302,11 @@ func (s *Service) SetFeedback(ctx context.Context, userID string, in FeedbackInp
 		return Feedback{}, err
 	}
 	s.invalidate(userID)
+	if s.likes != nil {
+		if err := s.likes.ClearDisliked(ctx, userID, f.TargetKind, f.TargetKey, f.LibraryID); err != nil {
+			return Feedback{}, err
+		}
+	}
 	return f, nil
 }
 
@@ -307,6 +397,18 @@ func (s *Service) load(ctx context.Context, userID string, at time.Time) (Inputs
 	}
 	for _, g := range sigs {
 		in.Signals = append(in.Signals, Signal{Kind: g.Kind, CatalogID: g.CatalogID, Title: g.Title, Artist: g.Artist, ArtistKey: g.ArtistKey, CreatedAt: g.CreatedAt})
+	}
+
+	liked, err := s.q.ListAllLikes(ctx, userID)
+	if err != nil {
+		return in, err
+	}
+	for _, l := range liked {
+		k := Like{Kind: l.Kind, Title: l.Title, Artist: l.Artist}
+		if l.Kind == LikeTrack {
+			k.CatalogID, k.LibraryTrackID = l.TargetKey, l.LibraryID
+		}
+		in.Likes = append(in.Likes, k)
 	}
 
 	in.Feedback, err = s.ListFeedback(ctx, userID)

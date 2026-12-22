@@ -7,11 +7,14 @@ import { getDownloads, getQueueState } from './downloadApi'
 import { usePlayer } from './playerStore'
 import { getMyRequests, getAllRequests, useRequestStore, type RequestEventPayload } from './requestApi'
 import { getNotifications, useNotificationStore, type Notification } from './notificationApi'
-import { useAuthStore } from './authStore'
+import { invalidateFollowing } from './followApi'
+import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import { usePendingPlay } from './pendingPlayStore'
 import { handlePlaybackFrame, setPlaybackTransport } from './playbackSession'
-import type { DownloadEvent, DownloadRemovedEvent, LibraryUpdatedEvent, QueueStateEvent, RealtimeEvent, Track } from './types'
+import type { DownloadEvent, DownloadRemovedEvent, LibraryUpdatedEvent, PlaylistChangedEvent, QueueStateEvent, RealtimeEvent, Track } from './types'
+import { applyLikesEvent, onLikesChanged, refreshLikes, resetLikes } from './likesStore'
+import type { LikesChangedEvent } from './likesApi'
 
 // trackFromJob synthesizes a minimal library Track for play-when-ready auto-play,
 // using the re-matched libraryTrackId. The stream proxy plays by id; the rest is
@@ -107,6 +110,16 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           useLibraryRevision.getState().bump()
           break
         }
+        case 'library.indexed': {
+          // The server's lists have caught up with the change: fetch those on
+          // screen again. The rest already followed library.updated.
+          void qc.invalidateQueries({ queryKey: ['library'] })
+            break
+          }
+        case 'likes.changed': {
+          applyLikesEvent(frame.payload as LikesChangedEvent)
+          break
+        }
         case 'download.queue': {
           useDownloads.getState().setPaused((frame.payload as QueueStateEvent).paused)
           break
@@ -115,12 +128,21 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           useDownloads.getState().remove((frame.payload as DownloadRemovedEvent).jobIds)
           break
         }
+        case 'playlist.changed': {
+          const { playlistId } = frame.payload as PlaylistChangedEvent
+          void qc.invalidateQueries({ queryKey: ['synced-playlists'] })
+          void qc.invalidateQueries({ queryKey: ['synced-playlist', playlistId] })
+          void qc.invalidateQueries({ queryKey: ['playlist-sharing', playlistId] })
+          break
+        }
         case 'request.created': {
           useRequestStore.getState().applyRequestEvent(frame.payload as RequestEventPayload)
           break
         }
         case 'notification': {
-          useNotificationStore.getState().add((frame.payload as { notification: Notification }).notification)
+          const { notification } = frame.payload as { notification: Notification }
+          useNotificationStore.getState().add(notification)
+          if (notification.type === 'new_release') invalidateFollowing(qc)
           break
         }
         case 'request.updated': {
@@ -141,7 +163,27 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
       }
     }
 
+    // Likes lists follow every change, a few at a time when many come at once.
+    let likesTimer: ReturnType<typeof setTimeout> | null = null
+    const stopLikes = onLikesChanged(() => {
+      likesTimer ??= setTimeout(() => {
+        likesTimer = null
+        void qc.invalidateQueries({ queryKey: ['likes'] })
+        // A like clears a thumbs-down.
+        void qc.invalidateQueries({ queryKey: ['taste'] })
+      }, 300)
+    })
+    let openedBefore = false
+
     function onOpen() {
+      // Changes made while the connection was down were missed.
+      if (openedBefore) {
+        refreshLikes()
+        for (const key of ['synced-playlists', 'synced-playlist', 'playlist-sharing']) {
+          void qc.invalidateQueries({ queryKey: [key] })
+        }
+      }
+      openedBefore = true
       // Join the account's listening session as a device.
       setPlaybackTransport((f) => {
         conn.send(f)
@@ -176,8 +218,22 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
       setPlaybackTransport(null)
     }
 
-    const conn = new RealtimeConnection({ onEvent, onOpen, onClose }, makeSocket)
+    // Signed out from elsewhere: a reset password, a disabled account, another
+    // device. Reloading lands on the login page. Ask first, because another tab
+    // may have signed in again since.
+    function onSessionEnded() {
+      void fetchMe()
+        .then((me) => {
+          if (me === null) window.location.reload()
+        })
+        .catch(() => {})
+    }
+
+    const conn = new RealtimeConnection({ onEvent, onOpen, onClose, onSessionEnded }, makeSocket)
     return () => {
+      stopLikes()
+      if (likesTimer) clearTimeout(likesTimer)
+      resetLikes() // the shell goes away on sign-out
       setPlaybackTransport(null)
       conn.close()
     }

@@ -14,7 +14,6 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/dj"
 	"github.com/maxjb-xyz/reverb/internal/llm"
 	"github.com/maxjb-xyz/reverb/internal/registry"
-	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/voice"
 )
 
@@ -41,7 +40,7 @@ func (f *fakeVoiceSvc) Open(id string) (string, string, bool) {
 
 func djTestServer(t *testing.T, vs VoiceService) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/dj.db")
+	st, err := openStore(t.TempDir() + "/dj.db")
 	if err != nil {
 		t.Fatal(err)
 	}

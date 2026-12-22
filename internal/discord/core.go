@@ -328,9 +328,10 @@ func (c *Core) ensureJoined(ctx context.Context, inv Invocation, userID string) 
 		}
 	})
 	dev, ok := c.Hub.Connect(ctx, userID, playback.DeviceInfo{
-		ID:   deviceID(inv.GuildID),
-		Name: gs.channelName + " (Discord)",
-		Kind: "discord",
+		ID:       deviceID(inv.GuildID),
+		Name:     gs.channelName + " (Discord)",
+		Kind:     "discord",
+		Features: []string{playback.FeatureQueueBatch},
 	})
 	if !ok {
 		return nil, &Reply{Text: "Couldn't add Discord as a device on your account (too many devices?).", Ephemeral: true}

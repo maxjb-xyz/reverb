@@ -241,6 +241,14 @@ export async function installApiMocks(
     }),
   )
 
+  // Likes: nothing liked. Every heart asks the lookup; the rail asks for a count.
+  await page.route('**/api/v1/likes**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], nextCursor: '', total: 0 }) }),
+  )
+  await page.route('**/api/v1/likes/lookup', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ liked: {} }) }),
+  )
+
   // Default listening-history/stats endpoints (SP3-3a). The playTracker POSTs
   // /plays from the AppShell on every page, Home fetches /stats/recent for its
   // "Jump back in" carousel, and the Artist page fetches /stats/entity — so these
@@ -248,6 +256,17 @@ export async function installApiMocks(
   // dashboard OVERRIDE these by registering their own handlers AFTER
   // installApiMocks (Playwright matches most-recently-registered-first).
   await page.route('**/api/v1/plays', (route: Route) => route.fulfill({ status: 204, body: '' }))
+  // The outbox sends plays and listens in batches and needs a result per item.
+  await page.route(/\/api\/v1\/(plays|listens)\/batch$/, (route: Route) => {
+    const { items } = route.request().postDataJSON() as { items: { clientId: string }[] }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: items.map((it, index) => ({ index, clientId: it.clientId, status: 'recorded', id: `srv-${index}` })),
+      }),
+    })
+  })
   await page.route('**/api/v1/stats/recent**', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
   )
@@ -257,6 +276,21 @@ export async function installApiMocks(
       contentType: 'application/json',
       body: JSON.stringify({ Plays: 0, MsPlayed: 0, FirstPlayed: 0, LastPlayed: 0, TopTracks: [] }),
     }),
+  )
+
+  // Followed artists: Home asks for their new releases, the Artist page whether
+  // the artist is followed, Library for the list. Nobody is followed by default.
+  await page.route('**/api/v1/following**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ artists: [], total: 0 }) }),
+  )
+  await page.route('**/api/v1/following/status**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ following: false }) }),
+  )
+  await page.route('**/api/v1/following/releases**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ releases: [] }) }),
+  )
+  await page.route('**/api/v1/following/prefs', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ notify: true }) }),
   )
 
   // Default Last.fm scrobbling endpoints (SP3-3b). The now-playing tracker POSTs
@@ -823,7 +857,10 @@ export async function installPlaylistSyncMocks(page: Page): Promise<void> {
   await page.route('**/api/v1/library/albums**', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
   )
-  await page.route('**/api/v1/library/artists', (route: Route) =>
+  await page.route('**/api/v1/library/artists**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
+  )
+  await page.route('**/api/v1/library/tracks**', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
   )
   await page.route('**/api/v1/playlists', (route: Route) =>
@@ -1530,4 +1567,71 @@ export async function installWsMock(page: Page): Promise<WsTrigger> {
         poll()
       }),
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A library of any size, served in pages like the real server (X-Total-Count,
+// offset/limit, filter by q), and a WebSocket that sends whatever a spec asks.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const num = (i: number) => String(i + 1).padStart(3, '0')
+
+/** Library song number i (from 0): "Song 001" on "Album 001" and so on. */
+export function librarySong(i: number) {
+  return {
+    id: `song-${i}`,
+    title: `Song ${num(i)}`,
+    artist: 'Mock Artist',
+    artistId: 'art-1',
+    album: `Album ${num(i)}`,
+    albumId: `album-${i}`,
+    coverArtId: '',
+    trackNumber: 1,
+    discNumber: 1,
+    durationMs: 200_000,
+    bitRate: 320,
+    suffix: 'mp3',
+    contentType: 'audio/mpeg',
+  }
+}
+
+function libraryAlbum(i: number) {
+  return { id: `album-${i}`, name: `Album ${num(i)}`, artist: 'Mock Artist', artistId: 'art-1', year: 2000, songCount: 1, coverArtId: '' }
+}
+
+/** Serves the songs and albums; returns the URLs asked for, in order. */
+export async function installLibraryMocks(page: Page, size: { songs?: number; albums?: number }): Promise<string[]> {
+  const asked: string[] = []
+  const serve = (rows: { title?: string; name?: string }[]) => (route: Route) => {
+    const url = new URL(route.request().url())
+    asked.push(url.pathname + url.search)
+    const q = (url.searchParams.get('q') ?? '').toLowerCase()
+    const found = rows.filter((r) => (r.title ?? r.name ?? '').toLowerCase().includes(q))
+    if (url.searchParams.get('order') === 'desc') found.reverse()
+    const offset = Number(url.searchParams.get('offset') ?? 0)
+    const limit = Number(url.searchParams.get('limit') ?? 50)
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'X-Total-Count': String(found.length), 'X-Library-Source': 'index' },
+      body: JSON.stringify(found.slice(offset, offset + limit)),
+    })
+  }
+  await page.route('**/api/v1/library/tracks?**', serve(Array.from({ length: size.songs ?? 0 }, (_, i) => librarySong(i))))
+  await page.route('**/api/v1/library/albums?**', serve(Array.from({ length: size.albums ?? 0 }, (_, i) => libraryAlbum(i))))
+  await page.route('**/api/v1/library/artists**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+  )
+  await page.route('**/api/v1/playlists', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+  )
+  return asked
+}
+
+/** Returns a function that sends a frame, once the page has connected. */
+export async function installFrameWsMock(page: Page): Promise<(type: string, payload: unknown) => Promise<void>> {
+  let open: (ws: WebSocketRoute) => void
+  const connected = new Promise<WebSocketRoute>((resolve) => { open = resolve })
+  await page.routeWebSocket('**/api/v1/ws', (ws: WebSocketRoute) => open(ws))
+  return async (type, payload) => (await connected).send(JSON.stringify({ type, payload }))
 }

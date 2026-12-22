@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 	"strings"
+
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 )
 
 type createPlaylistBody struct {
@@ -10,7 +12,7 @@ type createPlaylistBody struct {
 }
 
 // handleCreatePlaylist creates a new blank managed playlist (source="local", mode="once").
-// POST /api/v1/library/playlists  body {"name":"..."} → 201 core.SyncedPlaylistDetail
+// POST /api/v1/playlists  body {"name":"..."} → 201 core.SyncedPlaylistDetail
 func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	svc := s.sync()
 	if svc == nil {
@@ -22,11 +24,11 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
 		return
 	}
-	det, err := svc.CreateManaged(r.Context(), strings.TrimSpace(body.Name))
+	det, err := svc.CreateManaged(r.Context(), playlistActor(r), strings.TrimSpace(body.Name))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	s.stampPlaylistOwner(r, det.ID)
-	writeJSON(w, http.StatusCreated, det)
+	s.announcePlaylist(r, det.ID, playlistshare.ChangeDetails)
+	s.writePlaylist(w, r, http.StatusCreated, det)
 }

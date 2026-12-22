@@ -16,6 +16,7 @@ import { Toaster } from './ui/Toaster'
 import { Skeleton } from './ui/Skeleton'
 import { STICKY_SLOT_ID } from './ui/PageHero'
 import { pageKey } from '../lib/pageKey'
+import { useScrollMemory } from '../lib/useScrollMemory'
 import { useRealtime } from '../lib/realtimeWiring'
 import { usePlayer, engine } from '../lib/playerStore'
 import { useUI } from '../lib/uiStore'
@@ -28,8 +29,10 @@ import { startRadioRefill } from '../lib/radio'
 import { startDJWatcher } from '../lib/dj'
 import { startNowPlaying } from '../lib/nowPlaying'
 import { startMediaSession } from '../lib/mediaSession'
-import { recordPlay, updatePlay } from '../lib/playApi'
+import { queueListen, queuePlay, queuePlayProgress, startOutbox } from '../lib/playOutbox'
+import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
+import { useServerAccent } from '../lib/settingsApi'
 
 function RouteLoading() {
   return (
@@ -55,35 +58,24 @@ export function AppShell() {
   // One app-wide realtime WS (distinct from the SSE search stream): drives the
   // download store, TanStack invalidation, and play-when-ready auto-play.
   useRealtime()
+  useServerAccent()
 
-  // One app-wide play tracker: scores qualified plays off the audio engine,
-  // POSTs them to /api/v1/plays, then PATCHes the final listened time.  Starts once when AppShell mounts and cleans
-  // up (unsubscribes) when it unmounts.
+  // One app-wide play tracker: scores qualified plays off the audio engine and
+  // puts them, and later their final listened time, in the outbox. The outbox
+  // sends them and keeps what it could not send, also across reloads.
   const queryClient = useQueryClient()
   const pushToast = useToastStore((s) => s.push)
-  useEffect(() => startPlayTracker(engine, async (input) => {
-    try {
-      const id = await recordPlay(input)
-      await queryClient.invalidateQueries({ queryKey: ['stats'] })
-      return id
-    } catch {
-      pushToast("Couldn't record this play. Check your connection and try again.", 'error')
-      return null
-    }
-  }, {
-    // Once the song ends, record how much of it was really heard. Quiet on
-    // failure: the play itself is already counted.
-    update: async (id, progress, keepalive) => {
-      try {
-        await updatePlay(id, progress, keepalive)
-        if (!keepalive) await queryClient.invalidateQueries({ queryKey: ['stats'] })
-      } catch {
-        /* the play stays with the time heard when it was recorded */
-      }
-    },
-  }), [pushToast, queryClient])
+  const userId = useAuthStore((s) => s.me?.id)
+  useEffect(() => {
+    if (!userId) return
+    return startOutbox(userId, {
+      onPlaysSent: () => void queryClient.invalidateQueries({ queryKey: ['stats'] }),
+      onPlaysRejected: () => pushToast("The server didn't accept a play, so it won't be counted.", 'error'),
+    })
+  }, [userId, pushToast, queryClient])
+  useEffect(() => startPlayTracker(engine, queuePlay, { update: queuePlayProgress }), [])
   // Taste signals: how every started track ended (finished / skipped / stopped).
-  useEffect(() => startListenTracker(engine), [])
+  useEffect(() => startListenTracker(engine, queueListen), [])
   useEffect(() => startRadioRefill(engine), [])
   useEffect(() => startDJWatcher(engine), [])
   useEffect(() => startNowPlaying(engine), [])
@@ -102,7 +94,7 @@ export function AppShell() {
     [],
   )
 
-  // A new page starts at the top. Back/forward (POP) leaves the scroll alone.
+  // A new page starts at the top. Back/forward (POP) returns to where it was.
   const location = useLocation()
   const navType = useNavigationType()
   const mainRef = useRef<HTMLElement>(null)
@@ -110,6 +102,7 @@ export function AppShell() {
   useEffect(() => {
     if (navType !== 'POP') mainRef.current?.scrollTo?.({ top: 0 })
   }, [key, navType])
+  useScrollMemory(mainRef, location.key, navType === 'POP')
 
   const current = usePlayer((s) => s.current)
   const rightPanel = useUI((s) => s.rightPanel)

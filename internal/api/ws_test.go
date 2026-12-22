@@ -16,12 +16,11 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/request"
-	"github.com/maxjb-xyz/reverb/internal/store"
 )
 
 func wsTestServer(t *testing.T) (*httptest.Server, *events.Bus, string) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/ws.db")
+	st, err := openStore(t.TempDir() + "/ws.db")
 	if err != nil {
 		t.Fatal(err)
 	}

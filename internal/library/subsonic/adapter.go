@@ -17,8 +17,9 @@ import (
 
 // compile-time assertions
 var (
-	_ library.LibraryAdapter = (*Adapter)(nil)
-	_ registry.Plugin        = (*Adapter)(nil)
+	_ library.LibraryAdapter  = (*Adapter)(nil)
+	_ library.SourceDescriber = (*Adapter)(nil)
+	_ registry.Plugin         = (*Adapter)(nil)
 )
 
 // Adapter is the Subsonic/Navidrome LibraryAdapter. Configure it via Init.
@@ -113,7 +114,27 @@ func mapTrack(c childDTO) core.Track {
 		Suffix:      c.Suffix,
 		ContentType: c.ContentType,
 		ISRC:        string(c.Isrc), // OpenSubsonic extension; empty on classic Subsonic
+		ReplayGain:  mapReplayGain(c.ReplayGain),
 	}
+}
+
+// mapReplayGain returns nil when the server sent no usable value. A peak of 0
+// means "not measured", so it is dropped.
+func mapReplayGain(d *replayGainDTO) *core.ReplayGain {
+	if d == nil {
+		return nil
+	}
+	rg := core.ReplayGain{TrackGain: d.TrackGain.ptr(), AlbumGain: d.AlbumGain.ptr()}
+	if d.TrackPeak.v > 0 {
+		rg.TrackPeak = d.TrackPeak.ptr()
+	}
+	if d.AlbumPeak.v > 0 {
+		rg.AlbumPeak = d.AlbumPeak.ptr()
+	}
+	if rg.TrackPeak == nil && rg.AlbumPeak == nil && d.TrackGain.v == 0 && d.AlbumGain.v == 0 {
+		return nil // nothing sent, or a server that writes zeros for "unknown"
+	}
+	return &rg
 }
 
 func mapAlbum(a albumDTO) core.Album {
@@ -163,8 +184,20 @@ func mapPlaylist(p playlistDTO) core.Playlist {
 // --- LibraryAdapter methods ---
 
 func (a *Adapter) Search(ctx context.Context, q string, types []core.EntityType) (core.SearchResults, error) {
-	params := url.Values{}
-	params.Set("query", q)
+	return a.search(ctx, url.Values{"query": {q}})
+}
+
+// SearchPage is Search with a page size and offset, applied to each kind.
+func (a *Adapter) SearchPage(ctx context.Context, q string, _ []core.EntityType, limit, offset int) (core.SearchResults, error) {
+	params := url.Values{"query": {q}}
+	for _, kind := range []string{"song", "album", "artist"} {
+		params.Set(kind+"Count", strconv.Itoa(limit))
+		params.Set(kind+"Offset", strconv.Itoa(offset))
+	}
+	return a.search(ctx, params)
+}
+
+func (a *Adapter) search(ctx context.Context, params url.Values) (core.SearchResults, error) {
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "search3", params, &resp); err != nil {
 		return core.SearchResults{}, err
@@ -189,10 +222,10 @@ func (a *Adapter) GetArtist(ctx context.Context, id string) (core.Artist, error)
 	params.Set("id", id)
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getArtist", params, &resp); err != nil {
-		return core.Artist{}, err
+		return core.Artist{}, notFound(err)
 	}
 	if resp.Artist == nil {
-		return core.Artist{}, fmt.Errorf("subsonic getArtist %q: empty response", id)
+		return core.Artist{}, fmt.Errorf("subsonic getArtist %q: empty response: %w", id, core.ErrLibraryItemNotFound)
 	}
 	return mapArtist(resp.Artist.artistDTO), nil
 }
@@ -202,10 +235,10 @@ func (a *Adapter) GetAlbum(ctx context.Context, id string) (core.Album, error) {
 	params.Set("id", id)
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getAlbum", params, &resp); err != nil {
-		return core.Album{}, err
+		return core.Album{}, notFound(err)
 	}
 	if resp.Album == nil {
-		return core.Album{}, fmt.Errorf("subsonic getAlbum %q: empty response", id)
+		return core.Album{}, fmt.Errorf("subsonic getAlbum %q: empty response: %w", id, core.ErrLibraryItemNotFound)
 	}
 	return mapAlbum(resp.Album.albumDTO), nil
 }
@@ -347,7 +380,7 @@ func (a *Adapter) ScanStatus(ctx context.Context) (core.ScanStatus, error) {
 	if resp.ScanStatus == nil {
 		return core.ScanStatus{}, nil
 	}
-	return core.ScanStatus{Scanning: resp.ScanStatus.Scanning, Count: resp.ScanStatus.Count}, nil
+	return core.ScanStatus{Scanning: resp.ScanStatus.Scanning, Count: resp.ScanStatus.Count, LastScan: resp.ScanStatus.LastScan}, nil
 }
 
 // GetArtistsBrowse returns the full artist list (Subsonic getArtists), flattened
@@ -371,15 +404,28 @@ func (a *Adapter) GetArtistsBrowse(ctx context.Context) ([]core.Artist, error) {
 // GetAlbumsBrowse returns albums via Subsonic getAlbumList2 (listType e.g.
 // "newest", "frequent", "recent", "alphabeticalByName"). size defaults to 50.
 func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size int) ([]core.Album, error) {
-	if listType == "" {
-		listType = "newest"
+	return a.GetAlbumsPage(ctx, library.AlbumPage{Order: listType, Limit: size})
+}
+
+// GetAlbumsPage is GetAlbumsBrowse with an offset and year range. Subsonic
+// servers return at most 500 albums a page.
+func (a *Adapter) GetAlbumsPage(ctx context.Context, p library.AlbumPage) ([]core.Album, error) {
+	if p.Order == "" {
+		p.Order = "newest"
 	}
-	if size <= 0 {
-		size = 50
+	if p.Limit <= 0 {
+		p.Limit = 50
 	}
 	params := url.Values{}
-	params.Set("type", listType)
-	params.Set("size", strconv.Itoa(size))
+	params.Set("type", p.Order)
+	params.Set("size", strconv.Itoa(p.Limit))
+	if p.Offset > 0 {
+		params.Set("offset", strconv.Itoa(p.Offset))
+	}
+	if p.Order == "byYear" {
+		params.Set("fromYear", strconv.Itoa(p.FromYear))
+		params.Set("toYear", strconv.Itoa(p.ToYear))
+	}
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getAlbumList2", params, &resp); err != nil {
 		return nil, err
@@ -408,7 +454,16 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 	if err := a.client.GetJSON(context.Background(), "getSong", params, &resp); err != nil {
 		return "", false
 	}
-	if resp.Song == nil || resp.Song.Path == "" {
+	if resp.Song == nil {
+		return "", false
+	}
+	return a.localPath(resp.Song.Path)
+}
+
+// localPath turns a path reported by the server into one on this machine, if
+// the file is there and inside the music dir.
+func (a *Adapter) localPath(songPath string) (string, bool) {
+	if a.localMusicDir == "" || songPath == "" {
 		return "", false
 	}
 	dir := filepath.Clean(a.localMusicDir)
@@ -416,7 +471,6 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 	// absolute form: strip the dir prefix so the join below cannot double it
 	// (/music + /music/x.mp3 → /music/x.mp3, not /music/music/x.mp3). The
 	// containment check still rejects anything outside the music dir.
-	songPath := resp.Song.Path
 	if filepath.IsAbs(songPath) {
 		songPath = strings.TrimPrefix(songPath, dir)
 	}
@@ -429,4 +483,30 @@ func (a *Adapter) LocalTrackPath(id string) (string, bool) {
 		return "", false
 	}
 	return joined, true
+}
+
+// SourceFile implements library.SourceDescriber. A local file is versioned by
+// its size and modification time. For a remote one the server's size, added
+// time, length and bitrate have to do: Subsonic has no modification time.
+func (a *Adapter) SourceFile(ctx context.Context, trackID string) (library.SourceFile, error) {
+	params := url.Values{}
+	params.Set("id", trackID)
+	var resp subsonicResponse
+	if err := a.client.GetJSON(ctx, "getSong", params, &resp); err != nil {
+		return library.SourceFile{}, notFound(err)
+	}
+	song := resp.Song
+	if song == nil {
+		return library.SourceFile{}, fmt.Errorf("subsonic getSong %q: empty response: %w", trackID, core.ErrLibraryItemNotFound)
+	}
+	out := library.SourceFile{Suffix: song.Suffix, BitRate: song.BitRate}
+	if path, ok := a.localPath(song.Path); ok {
+		if fi, err := os.Stat(path); err == nil {
+			out.Path = path
+			out.Version = fmt.Sprintf("file\n%s\n%d\n%d", path, fi.Size(), fi.ModTime().UnixNano())
+			return out, nil
+		}
+	}
+	out.Version = fmt.Sprintf("remote\n%s\n%s\n%s\n%d\n%s\n%d\n%d", a.baseURL, trackID, song.Suffix, song.Size, song.Created, song.Duration, song.BitRate)
+	return out, nil
 }

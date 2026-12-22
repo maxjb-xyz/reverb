@@ -1,6 +1,6 @@
 import { useState, useId, useMemo } from 'react'
 import { Icon } from './ui'
-import { useSettings, useUpdateSettings, applyAccent } from '../lib/settingsApi'
+import { useAppearance, useUpdateSettings, applyAccent } from '../lib/settingsApi'
 
 interface Swatch {
   hex: string
@@ -25,8 +25,8 @@ function hexesMatch(a: string, b: string): boolean {
 }
 
 export function AccentSwatches() {
-  const settings = useSettings()
-  const currentAccent = settings.data?.accentColor ?? '#F0354B'
+  const appearance = useAppearance()
+  const currentAccent = appearance.data?.accentColor ?? '#F0354B'
   const updateSettings = useUpdateSettings()
 
   // Initialize custom hex to the current accent when it isn't a preset

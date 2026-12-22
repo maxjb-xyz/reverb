@@ -51,6 +51,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 type credsBody struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// Device is set by apps that want a token instead of a cookie.
+	Device *deviceBody `json:"device"`
 }
 
 func decode(r *http.Request, v any) error {
@@ -72,6 +74,10 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username and password required"})
 		return
 	}
+	dev, ok := loginDevice(w, b.Device)
+	if !ok {
+		return
+	}
 	uid, err := s.deps.Auth.SetupOwner(r.Context(), b.Username, b.Password)
 	if err != nil {
 		if writePasswordPolicyError(w, err) {
@@ -80,7 +86,7 @@ func (s *Server) handleSetupAdmin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create owner"})
 		return
 	}
-	s.issueSession(w, r, uid)
+	s.issueSession(w, r, uid, dev)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -89,27 +95,24 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	dev, ok := loginDevice(w, b.Device)
+	if !ok {
+		return
+	}
 	uid, err := s.deps.Auth.Login(r.Context(), b.Username, b.Password)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	s.issueSession(w, r, uid)
-}
-
-func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, userID string) {
-	tok, err := s.deps.Auth.CreateSession(r.Context(), userID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session error"})
-		return
-	}
-	s.setSessionCookie(w, r, tok)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": userID})
+	s.issueSession(w, r, uid, dev)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_ = s.deps.Auth.Logout(r.Context(), s.tokenFromRequest(r))
-	s.setSessionCookie(w, r, "")
+	// A bearer token signs out only itself, not the browser's cookie.
+	if bearerToken(r) == "" {
+		s.setSessionCookie(w, r, "")
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getPalette } from './paletteService'
 import { contrastTextColor, type RGB } from './palette'
-import { useSettings } from './settingsApi'
+import { useAppearance } from './settingsApi'
 
 export interface AlbumPalette {
   rgb: RGB
@@ -21,8 +21,8 @@ interface Resolved {
 // off, when there is no cover, or before extraction for the CURRENT cover resolves —
 // so a track change never briefly shows the previous track's color.
 export function useAlbumPalette(coverUrl: string | undefined): AlbumPalette | null {
-  const settings = useSettings()
-  const enabled = settings.data?.dynamicBackground === true
+  const appearance = useAppearance()
+  const enabled = appearance.data?.dynamicBackground === true
   const [resolved, setResolved] = useState<Resolved | null>(null)
 
   useEffect(() => {

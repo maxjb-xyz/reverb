@@ -49,7 +49,7 @@ type adapterServerOpts struct {
 // search registry containing a controllable fake adapter named "fake".
 func adapterTestServer(t *testing.T, opts adapterServerOpts) (*Server, *http.Cookie) {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/adapters.db")
+	st, err := openStore(t.TempDir() + "/adapters.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func seededAuthToken(t *testing.T, st *store.Store) (*auth.Service, string) {
 // Setup is NOT performed (no owner yet) so first-run flows can be exercised.
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	st, err := store.Open(t.TempDir() + "/api.db")
+	st, err := openStore(t.TempDir() + "/api.db")
 	if err != nil {
 		t.Fatal(err)
 	}
