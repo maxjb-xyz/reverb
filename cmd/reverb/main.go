@@ -51,6 +51,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
 	"github.com/maxjb-xyz/reverb/internal/taste"
+	"github.com/maxjb-xyz/reverb/internal/transcode"
 	"github.com/maxjb-xyz/reverb/internal/voice"
 	"github.com/maxjb-xyz/reverb/internal/voice/elevenlabs"
 	"github.com/maxjb-xyz/reverb/internal/voice/kokoro"
@@ -416,6 +417,20 @@ func main() {
 		}
 	}
 	deps.Discord = discordSvc
+	// Lower streaming qualities. Without a cache everyone gets the original.
+	if maxBytes := transcode.CacheBytes(os.Getenv("REVERB_TRANSCODE_CACHE_MB")); maxBytes > 0 {
+		tc, err := transcode.New(transcode.Options{
+			Dir:      filepath.Join(filepath.Dir(cfg.DBPath), "transcodes"),
+			MaxBytes: maxBytes,
+			Encode:   transcode.FFmpeg(os.Getenv("REVERB_FFMPEG_PATH")),
+		})
+		if err != nil {
+			log.Printf("WARNING: transcode cache unavailable, streaming originals: %v", err)
+		} else {
+			defer tc.Close()
+			deps.Transcode = tc
+		}
+	}
 	srv := api.NewServer(deps)
 	// /request goes through the API's request path (roles, quota,
 	// auto-approve); set before the bot connects.

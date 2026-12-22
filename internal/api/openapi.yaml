@@ -197,16 +197,110 @@ paths:
       responses: { "200": { description: '{"ok":true}' }, "400": { description: indices is required }, "502": { description: upstream error } }
   /stream/{id}:
     get:
-      summary: Stream/transcode-proxy a library track by id (Range supported)
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "200": { description: audio bytes }, "206": { description: partial content }, "404": { description: not found } }
+      summary: Stream a library track by id (Range supported)
+      description: >
+        Needs a session, or a signed link from /media/sign. HEAD works too.
+        For a quality other than original, the server makes an AAC copy (M4A)
+        the first time and keeps it. That first request waits until the copy is
+        ready, usually a few seconds and at most 25. The original is sent
+        instead when it is already small enough, or when no copy could be made;
+        X-Reverb-Quality says which one this is.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - name: quality
+          in: query
+          required: false
+          description: high is about 256 kbit/s, normal 160 and low 96.
+          schema: { type: string, enum: [original, high, normal, low], default: original }
+        - { name: Range, in: header, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: audio bytes
+          headers:
+            X-Reverb-Quality: { description: quality actually sent, schema: { type: string, enum: [original, high, normal, low] } }
+            ETag: { description: set on copies made by the server, schema: { type: string } }
+          content:
+            audio/*:
+              schema: { type: string, format: binary }
+        "206":
+          description: partial content
+          headers:
+            X-Reverb-Quality: { description: quality actually sent, schema: { type: string, enum: [original, high, normal, low] } }
+            Content-Range: { schema: { type: string } }
+          content:
+            audio/*:
+              schema: { type: string, format: binary }
+        "400": { description: unknown quality }
+        "401": { description: no session, or the signed link is invalid or has expired }
+        "404": { description: not found }
+        "416": { description: range outside the file }
+        "502": { description: the library server failed }
   /cover/{id}:
     get:
       summary: Cover art proxy by id
+      description: Needs a session, or a signed link from /media/sign. HEAD works too.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: size, in: query, required: false, schema: { type: integer } }
       responses: { "200": { description: image bytes } }
+  /media/sign:
+    post:
+      summary: Make short-lived links to streams and covers
+      description: >
+        For players that can't send a cookie or header (AVPlayer, AirPlay,
+        background downloads). A link works for that one stream or cover, for
+        GET and HEAD, and for nothing else. It lasts 6 hours, and stops at once
+        if the account is disabled or deleted. Changing any part of it breaks
+        it. Links are relative to the server's origin. Treat them as secrets
+        and keep them out of logs. Ids are not checked for existence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [kind, id]
+                    properties:
+                      kind: { type: string, enum: [stream, cover] }
+                      id: { type: string }
+                      quality: { type: string, enum: [original, high, normal, low], description: streams only }
+                      size: { type: integer, minimum: 0, description: covers only }
+      responses:
+        "200":
+          description: links in the order asked for
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expiresAt, items]
+                properties:
+                  expiresAt: { type: integer, description: unix seconds }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, id, url]
+                      properties:
+                        kind: { type: string, enum: [stream, cover] }
+                        id: { type: string }
+                        quality: { type: string }
+                        size: { type: integer }
+                        url: { type: string, example: "/api/v1/stream/abc?exp=1790000000&quality=high&sig=...&u=..." }
+        "400":
+          description: bad item, or not 1 to 100 of them
+          content:
+            application/json:
+              schema: { type: object, properties: { error: { type: string } } }
+        "401": { description: not signed in }
+        "503": { description: the signing key could not be read or saved }
   /search/everywhere:
     get:
       summary: >
