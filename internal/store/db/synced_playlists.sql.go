@@ -8,7 +8,29 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
+
+const addPlaylistMember = `-- name: AddPlaylistMember :exec
+INSERT INTO playlist_members (playlist_id, user_id, role, added_at) VALUES (?, ?, ?, ?)
+`
+
+type AddPlaylistMemberParams struct {
+	PlaylistID string `json:"playlist_id"`
+	UserID     string `json:"user_id"`
+	Role       string `json:"role"`
+	AddedAt    int64  `json:"added_at"`
+}
+
+func (q *Queries) AddPlaylistMember(ctx context.Context, arg AddPlaylistMemberParams) error {
+	_, err := q.db.ExecContext(ctx, addPlaylistMember,
+		arg.PlaylistID,
+		arg.UserID,
+		arg.Role,
+		arg.AddedAt,
+	)
+	return err
+}
 
 const backfillSyncedPlaylistOwners = `-- name: BackfillSyncedPlaylistOwners :exec
 UPDATE synced_playlists SET owner_user_id = ? WHERE owner_user_id IS NULL
@@ -21,6 +43,59 @@ func (q *Queries) BackfillSyncedPlaylistOwners(ctx context.Context, ownerUserID 
 	return err
 }
 
+const clearPlaylistMembers = `-- name: ClearPlaylistMembers :exec
+DELETE FROM playlist_members WHERE playlist_id = ?
+`
+
+func (q *Queries) ClearPlaylistMembers(ctx context.Context, playlistID string) error {
+	_, err := q.db.ExecContext(ctx, clearPlaylistMembers, playlistID)
+	return err
+}
+
+const createSyncedPlaylist = `-- name: CreateSyncedPlaylist :execrows
+INSERT INTO synced_playlists (id, source, external_id, name, cover_url, tracks_json, mode, created_at, last_synced_at, owner_user_id)
+SELECT CAST(?1 AS TEXT), CAST(?2 AS TEXT), CAST(?3 AS TEXT),
+       CAST(?4 AS TEXT), CAST(?5 AS TEXT), CAST(?6 AS TEXT),
+       CAST(?7 AS TEXT), CAST(?8 AS INTEGER), CAST(?8 AS INTEGER),
+       ?9
+WHERE NOT EXISTS (
+  SELECT 1 FROM synced_playlists p
+  WHERE p.source = ?2 AND p.external_id = ?3
+    AND p.owner_user_id IS ?9
+)
+`
+
+type CreateSyncedPlaylistParams struct {
+	ID          string         `json:"id"`
+	Source      string         `json:"source"`
+	ExternalID  string         `json:"external_id"`
+	Name        string         `json:"name"`
+	CoverUrl    string         `json:"cover_url"`
+	TracksJson  string         `json:"tracks_json"`
+	Mode        string         `json:"mode"`
+	CreatedAt   int64          `json:"created_at"`
+	OwnerUserID sql.NullString `json:"owner_user_id"`
+}
+
+// Adds a playlist unless its owner already has that one. Zero rows means they do.
+func (q *Queries) CreateSyncedPlaylist(ctx context.Context, arg CreateSyncedPlaylistParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createSyncedPlaylist,
+		arg.ID,
+		arg.Source,
+		arg.ExternalID,
+		arg.Name,
+		arg.CoverUrl,
+		arg.TracksJson,
+		arg.Mode,
+		arg.CreatedAt,
+		arg.OwnerUserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteSyncedPlaylist = `-- name: DeleteSyncedPlaylist :exec
 DELETE FROM synced_playlists WHERE id = ?
 `
@@ -30,8 +105,68 @@ func (q *Queries) DeleteSyncedPlaylist(ctx context.Context, id string) error {
 	return err
 }
 
+const findImportedPlaylist = `-- name: FindImportedPlaylist :one
+SELECT id FROM synced_playlists
+WHERE source = ?1 AND external_id = ?2 AND owner_user_id IS ?3
+ORDER BY created_at, id LIMIT 1
+`
+
+type FindImportedPlaylistParams struct {
+	Source      string         `json:"source"`
+	ExternalID  string         `json:"external_id"`
+	OwnerUserID sql.NullString `json:"owner_user_id"`
+}
+
+func (q *Queries) FindImportedPlaylist(ctx context.Context, arg FindImportedPlaylistParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, findImportedPlaylist, arg.Source, arg.ExternalID, arg.OwnerUserID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getPlaylistAccess = `-- name: GetPlaylistAccess :one
+SELECT p.owner_user_id, p.shared_everyone, p.mode,
+       COALESCE(o.username, '') AS owner_name,
+       COALESCE(m.role, '') AS member_role,
+       (SELECT COUNT(*) FROM playlist_members mm WHERE mm.playlist_id = p.id) AS member_count
+FROM synced_playlists p
+LEFT JOIN users o ON o.id = p.owner_user_id
+LEFT JOIN playlist_members m ON m.playlist_id = p.id AND m.user_id = ?1
+WHERE p.id = ?2
+`
+
+type GetPlaylistAccessParams struct {
+	UserID     string `json:"user_id"`
+	PlaylistID string `json:"playlist_id"`
+}
+
+type GetPlaylistAccessRow struct {
+	OwnerUserID    sql.NullString `json:"owner_user_id"`
+	SharedEveryone int64          `json:"shared_everyone"`
+	Mode           string         `json:"mode"`
+	OwnerName      string         `json:"owner_name"`
+	MemberRole     string         `json:"member_role"`
+	MemberCount    int64          `json:"member_count"`
+}
+
+// How a playlist relates to one user. Read on every playlist request, so a
+// change of sharing counts from the next one.
+func (q *Queries) GetPlaylistAccess(ctx context.Context, arg GetPlaylistAccessParams) (GetPlaylistAccessRow, error) {
+	row := q.db.QueryRowContext(ctx, getPlaylistAccess, arg.UserID, arg.PlaylistID)
+	var i GetPlaylistAccessRow
+	err := row.Scan(
+		&i.OwnerUserID,
+		&i.SharedEveryone,
+		&i.Mode,
+		&i.OwnerName,
+		&i.MemberRole,
+		&i.MemberCount,
+	)
+	return i, err
+}
+
 const getSyncedPlaylist = `-- name: GetSyncedPlaylist :one
-SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id FROM synced_playlists WHERE id = ?
+SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id, shared_everyone, revision FROM synced_playlists WHERE id = ?
 `
 
 func (q *Queries) GetSyncedPlaylist(ctx context.Context, id string) (SyncedPlaylist, error) {
@@ -51,55 +186,14 @@ func (q *Queries) GetSyncedPlaylist(ctx context.Context, id string) (SyncedPlayl
 		&i.CreatedAt,
 		&i.Mode,
 		&i.OwnerUserID,
+		&i.SharedEveryone,
+		&i.Revision,
 	)
 	return i, err
-}
-
-const getSyncedPlaylistBySource = `-- name: GetSyncedPlaylistBySource :one
-SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id FROM synced_playlists WHERE source = ? AND external_id = ?
-`
-
-type GetSyncedPlaylistBySourceParams struct {
-	Source     string `json:"source"`
-	ExternalID string `json:"external_id"`
-}
-
-func (q *Queries) GetSyncedPlaylistBySource(ctx context.Context, arg GetSyncedPlaylistBySourceParams) (SyncedPlaylist, error) {
-	row := q.db.QueryRowContext(ctx, getSyncedPlaylistBySource, arg.Source, arg.ExternalID)
-	var i SyncedPlaylist
-	err := row.Scan(
-		&i.ID,
-		&i.Source,
-		&i.ExternalID,
-		&i.Name,
-		&i.CoverUrl,
-		&i.TracksJson,
-		&i.SyncEnabled,
-		&i.SyncIntervalSec,
-		&i.AutoDownload,
-		&i.LastSyncedAt,
-		&i.CreatedAt,
-		&i.Mode,
-		&i.OwnerUserID,
-	)
-	return i, err
-}
-
-const getSyncedPlaylistOwner = `-- name: GetSyncedPlaylistOwner :one
-SELECT owner_user_id FROM synced_playlists WHERE id = ?
-`
-
-// Returns the owner_user_id for a playlist id (NULL when unowned/legacy). Used by
-// the API mutation/detail handlers to enforce ownership (admins bypass).
-func (q *Queries) GetSyncedPlaylistOwner(ctx context.Context, id string) (sql.NullString, error) {
-	row := q.db.QueryRowContext(ctx, getSyncedPlaylistOwner, id)
-	var owner_user_id sql.NullString
-	err := row.Scan(&owner_user_id)
-	return owner_user_id, err
 }
 
 const listDueSyncedPlaylists = `-- name: ListDueSyncedPlaylists :many
-SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id FROM synced_playlists
+SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id, shared_everyone, revision FROM synced_playlists
 WHERE sync_enabled = 1 AND sync_interval_sec > 0 AND (last_synced_at + sync_interval_sec) <= ?
 `
 
@@ -126,6 +220,8 @@ func (q *Queries) ListDueSyncedPlaylists(ctx context.Context, lastSyncedAt int64
 			&i.CreatedAt,
 			&i.Mode,
 			&i.OwnerUserID,
+			&i.SharedEveryone,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -140,33 +236,136 @@ func (q *Queries) ListDueSyncedPlaylists(ctx context.Context, lastSyncedAt int64
 	return items, nil
 }
 
-const listSyncedPlaylists = `-- name: ListSyncedPlaylists :many
-SELECT id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id FROM synced_playlists ORDER BY created_at DESC
+const listPeople = `-- name: ListPeople :many
+SELECT id, username FROM users WHERE disabled = 0 AND id <> ? ORDER BY username COLLATE NOCASE
 `
 
-func (q *Queries) ListSyncedPlaylists(ctx context.Context) ([]SyncedPlaylist, error) {
-	rows, err := q.db.QueryContext(ctx, listSyncedPlaylists)
+type ListPeopleRow struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
+// The names shown when choosing who to share with.
+func (q *Queries) ListPeople(ctx context.Context, id string) ([]ListPeopleRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPeople, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SyncedPlaylist
+	var items []ListPeopleRow
 	for rows.Next() {
-		var i SyncedPlaylist
+		var i ListPeopleRow
+		if err := rows.Scan(&i.ID, &i.Username); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlaylistMembers = `-- name: ListPlaylistMembers :many
+SELECT m.user_id, u.username, m.role FROM playlist_members m
+JOIN users u ON u.id = m.user_id
+WHERE m.playlist_id = ? ORDER BY u.username COLLATE NOCASE
+`
+
+type ListPlaylistMembersRow struct {
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+func (q *Queries) ListPlaylistMembers(ctx context.Context, playlistID string) ([]ListPlaylistMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlaylistMembers, playlistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlaylistMembersRow
+	for rows.Next() {
+		var i ListPlaylistMembersRow
+		if err := rows.Scan(&i.UserID, &i.Username, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlaylistsForUser = `-- name: ListPlaylistsForUser :many
+SELECT p.id, p.source, p.external_id, p.name, p.cover_url, p.mode,
+       p.sync_enabled, p.sync_interval_sec, p.auto_download, p.last_synced_at,
+       CAST(json_array_length(p.tracks_json) AS INTEGER) AS track_count,
+       p.owner_user_id, p.shared_everyone,
+       COALESCE(o.username, '') AS owner_name,
+       COALESCE(m.role, '') AS member_role,
+       (SELECT COUNT(*) FROM playlist_members mm WHERE mm.playlist_id = p.id) AS member_count
+FROM synced_playlists p
+LEFT JOIN users o ON o.id = p.owner_user_id
+LEFT JOIN playlist_members m ON m.playlist_id = p.id AND m.user_id = ?1
+WHERE p.owner_user_id = ?1 OR m.user_id IS NOT NULL OR p.shared_everyone = 1
+ORDER BY p.created_at DESC
+`
+
+type ListPlaylistsForUserRow struct {
+	ID              string         `json:"id"`
+	Source          string         `json:"source"`
+	ExternalID      string         `json:"external_id"`
+	Name            string         `json:"name"`
+	CoverUrl        string         `json:"cover_url"`
+	Mode            string         `json:"mode"`
+	SyncEnabled     int64          `json:"sync_enabled"`
+	SyncIntervalSec int64          `json:"sync_interval_sec"`
+	AutoDownload    int64          `json:"auto_download"`
+	LastSyncedAt    int64          `json:"last_synced_at"`
+	TrackCount      int64          `json:"track_count"`
+	OwnerUserID     sql.NullString `json:"owner_user_id"`
+	SharedEveryone  int64          `json:"shared_everyone"`
+	OwnerName       string         `json:"owner_name"`
+	MemberRole      string         `json:"member_role"`
+	MemberCount     int64          `json:"member_count"`
+}
+
+// What a user sees in their library: their own playlists, those shared with
+// them, and those shared with everyone. member_role is empty for the last kind.
+func (q *Queries) ListPlaylistsForUser(ctx context.Context, userID string) ([]ListPlaylistsForUserRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlaylistsForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlaylistsForUserRow
+	for rows.Next() {
+		var i ListPlaylistsForUserRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Source,
 			&i.ExternalID,
 			&i.Name,
 			&i.CoverUrl,
-			&i.TracksJson,
+			&i.Mode,
 			&i.SyncEnabled,
 			&i.SyncIntervalSec,
 			&i.AutoDownload,
 			&i.LastSyncedAt,
-			&i.CreatedAt,
-			&i.Mode,
+			&i.TrackCount,
 			&i.OwnerUserID,
+			&i.SharedEveryone,
+			&i.OwnerName,
+			&i.MemberRole,
+			&i.MemberCount,
 		); err != nil {
 			return nil, err
 		}
@@ -242,55 +441,35 @@ func (q *Queries) ListSyncedPlaylistsCount(ctx context.Context) ([]ListSyncedPla
 	return items, nil
 }
 
-const listSyncedPlaylistsCountForOwner = `-- name: ListSyncedPlaylistsCountForOwner :many
-SELECT id, source, external_id, name, cover_url, mode,
-       sync_enabled, sync_interval_sec, auto_download,
-       last_synced_at, created_at,
-       CAST(json_array_length(tracks_json) AS INTEGER) AS track_count
-FROM synced_playlists WHERE owner_user_id = ? ORDER BY created_at DESC
+const listUsernames = `-- name: ListUsernames :many
+SELECT id, username FROM users WHERE id IN (/*SLICE:ids*/?)
 `
 
-type ListSyncedPlaylistsCountForOwnerRow struct {
-	ID              string `json:"id"`
-	Source          string `json:"source"`
-	ExternalID      string `json:"external_id"`
-	Name            string `json:"name"`
-	CoverUrl        string `json:"cover_url"`
-	Mode            string `json:"mode"`
-	SyncEnabled     int64  `json:"sync_enabled"`
-	SyncIntervalSec int64  `json:"sync_interval_sec"`
-	AutoDownload    int64  `json:"auto_download"`
-	LastSyncedAt    int64  `json:"last_synced_at"`
-	CreatedAt       int64  `json:"created_at"`
-	TrackCount      int64  `json:"track_count"`
+type ListUsernamesRow struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
 }
 
-// Owner-scoped variant of ListSyncedPlaylistsCount for the API list view:
-// returns only playlists owned by the given user. Used by the API list handler
-// for non-admin callers so the list is scoped to the caller's own playlists.
-func (q *Queries) ListSyncedPlaylistsCountForOwner(ctx context.Context, ownerUserID sql.NullString) ([]ListSyncedPlaylistsCountForOwnerRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSyncedPlaylistsCountForOwner, ownerUserID)
+func (q *Queries) ListUsernames(ctx context.Context, ids []string) ([]ListUsernamesRow, error) {
+	query := listUsernames
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSyncedPlaylistsCountForOwnerRow
+	var items []ListUsernamesRow
 	for rows.Next() {
-		var i ListSyncedPlaylistsCountForOwnerRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Source,
-			&i.ExternalID,
-			&i.Name,
-			&i.CoverUrl,
-			&i.Mode,
-			&i.SyncEnabled,
-			&i.SyncIntervalSec,
-			&i.AutoDownload,
-			&i.LastSyncedAt,
-			&i.CreatedAt,
-			&i.TrackCount,
-		); err != nil {
+		var i ListUsernamesRow
+		if err := rows.Scan(&i.ID, &i.Username); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -304,20 +483,129 @@ func (q *Queries) ListSyncedPlaylistsCountForOwner(ctx context.Context, ownerUse
 	return items, nil
 }
 
-const setSyncedPlaylistOwner = `-- name: SetSyncedPlaylistOwner :exec
-UPDATE synced_playlists SET owner_user_id = ? WHERE id = ?
+const removePlaylistMember = `-- name: RemovePlaylistMember :execrows
+DELETE FROM playlist_members WHERE playlist_id = ? AND user_id = ?
 `
 
-type SetSyncedPlaylistOwnerParams struct {
-	OwnerUserID sql.NullString `json:"owner_user_id"`
-	ID          string         `json:"id"`
+type RemovePlaylistMemberParams struct {
+	PlaylistID string `json:"playlist_id"`
+	UserID     string `json:"user_id"`
 }
 
-// Stamps the owner on a freshly created playlist. Called by the API create/import
-// handlers immediately after the playlist row is created.
-func (q *Queries) SetSyncedPlaylistOwner(ctx context.Context, arg SetSyncedPlaylistOwnerParams) error {
-	_, err := q.db.ExecContext(ctx, setSyncedPlaylistOwner, arg.OwnerUserID, arg.ID)
-	return err
+func (q *Queries) RemovePlaylistMember(ctx context.Context, arg RemovePlaylistMemberParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removePlaylistMember, arg.PlaylistID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const renamePlaylist = `-- name: RenamePlaylist :execrows
+UPDATE synced_playlists SET name = ? WHERE id = ?
+`
+
+type RenamePlaylistParams struct {
+	Name string `json:"name"`
+	ID   string `json:"id"`
+}
+
+func (q *Queries) RenamePlaylist(ctx context.Context, arg RenamePlaylistParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renamePlaylist, arg.Name, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const savePlaylistFromSource = `-- name: SavePlaylistFromSource :execrows
+UPDATE synced_playlists SET name = ?, cover_url = ?, tracks_json = ?, last_synced_at = ?, revision = revision + 1
+WHERE id = ? AND revision = ?
+`
+
+type SavePlaylistFromSourceParams struct {
+	Name         string `json:"name"`
+	CoverUrl     string `json:"cover_url"`
+	TracksJson   string `json:"tracks_json"`
+	LastSyncedAt int64  `json:"last_synced_at"`
+	ID           string `json:"id"`
+	Revision     int64  `json:"revision"`
+}
+
+// SavePlaylistTracks plus the name and cover the source has now.
+func (q *Queries) SavePlaylistFromSource(ctx context.Context, arg SavePlaylistFromSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, savePlaylistFromSource,
+		arg.Name,
+		arg.CoverUrl,
+		arg.TracksJson,
+		arg.LastSyncedAt,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const savePlaylistTracks = `-- name: SavePlaylistTracks :execrows
+UPDATE synced_playlists SET tracks_json = ?, last_synced_at = ?, revision = revision + 1
+WHERE id = ? AND revision = ?
+`
+
+type SavePlaylistTracksParams struct {
+	TracksJson   string `json:"tracks_json"`
+	LastSyncedAt int64  `json:"last_synced_at"`
+	ID           string `json:"id"`
+	Revision     int64  `json:"revision"`
+}
+
+// Zero rows means someone else saved first (or the playlist is gone): read it
+// again and redo the change.
+func (q *Queries) SavePlaylistTracks(ctx context.Context, arg SavePlaylistTracksParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, savePlaylistTracks,
+		arg.TracksJson,
+		arg.LastSyncedAt,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setPlaylistCover = `-- name: SetPlaylistCover :execrows
+UPDATE synced_playlists SET cover_url = ? WHERE id = ?
+`
+
+type SetPlaylistCoverParams struct {
+	CoverUrl string `json:"cover_url"`
+	ID       string `json:"id"`
+}
+
+func (q *Queries) SetPlaylistCover(ctx context.Context, arg SetPlaylistCoverParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setPlaylistCover, arg.CoverUrl, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setPlaylistSharedEveryone = `-- name: SetPlaylistSharedEveryone :execrows
+UPDATE synced_playlists SET shared_everyone = ? WHERE id = ?
+`
+
+type SetPlaylistSharedEveryoneParams struct {
+	SharedEveryone int64  `json:"shared_everyone"`
+	ID             string `json:"id"`
+}
+
+func (q *Queries) SetPlaylistSharedEveryone(ctx context.Context, arg SetPlaylistSharedEveryoneParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setPlaylistSharedEveryone, arg.SharedEveryone, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateSyncedPlaylistSettings = `-- name: UpdateSyncedPlaylistSettings :exec
@@ -339,76 +627,4 @@ func (q *Queries) UpdateSyncedPlaylistSettings(ctx context.Context, arg UpdateSy
 		arg.ID,
 	)
 	return err
-}
-
-const updateSyncedPlaylistTracks = `-- name: UpdateSyncedPlaylistTracks :exec
-UPDATE synced_playlists SET name = ?, cover_url = ?, tracks_json = ?, last_synced_at = ? WHERE id = ?
-`
-
-type UpdateSyncedPlaylistTracksParams struct {
-	Name         string `json:"name"`
-	CoverUrl     string `json:"cover_url"`
-	TracksJson   string `json:"tracks_json"`
-	LastSyncedAt int64  `json:"last_synced_at"`
-	ID           string `json:"id"`
-}
-
-func (q *Queries) UpdateSyncedPlaylistTracks(ctx context.Context, arg UpdateSyncedPlaylistTracksParams) error {
-	_, err := q.db.ExecContext(ctx, updateSyncedPlaylistTracks,
-		arg.Name,
-		arg.CoverUrl,
-		arg.TracksJson,
-		arg.LastSyncedAt,
-		arg.ID,
-	)
-	return err
-}
-
-const upsertSyncedPlaylist = `-- name: UpsertSyncedPlaylist :one
-INSERT INTO synced_playlists (id, source, external_id, name, cover_url, tracks_json, mode, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(source, external_id) DO UPDATE SET
-  name = excluded.name, cover_url = excluded.cover_url, tracks_json = excluded.tracks_json
-RETURNING id, source, external_id, name, cover_url, tracks_json, sync_enabled, sync_interval_sec, auto_download, last_synced_at, created_at, mode, owner_user_id
-`
-
-type UpsertSyncedPlaylistParams struct {
-	ID         string `json:"id"`
-	Source     string `json:"source"`
-	ExternalID string `json:"external_id"`
-	Name       string `json:"name"`
-	CoverUrl   string `json:"cover_url"`
-	TracksJson string `json:"tracks_json"`
-	Mode       string `json:"mode"`
-	CreatedAt  int64  `json:"created_at"`
-}
-
-func (q *Queries) UpsertSyncedPlaylist(ctx context.Context, arg UpsertSyncedPlaylistParams) (SyncedPlaylist, error) {
-	row := q.db.QueryRowContext(ctx, upsertSyncedPlaylist,
-		arg.ID,
-		arg.Source,
-		arg.ExternalID,
-		arg.Name,
-		arg.CoverUrl,
-		arg.TracksJson,
-		arg.Mode,
-		arg.CreatedAt,
-	)
-	var i SyncedPlaylist
-	err := row.Scan(
-		&i.ID,
-		&i.Source,
-		&i.ExternalID,
-		&i.Name,
-		&i.CoverUrl,
-		&i.TracksJson,
-		&i.SyncEnabled,
-		&i.SyncIntervalSec,
-		&i.AutoDownload,
-		&i.LastSyncedAt,
-		&i.CreatedAt,
-		&i.Mode,
-		&i.OwnerUserID,
-	)
-	return i, err
 }

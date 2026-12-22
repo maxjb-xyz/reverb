@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"github.com/maxjb-xyz/reverb/internal/analysis"
 	"net/http"
 	"os"
@@ -26,6 +25,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/notification"
 	"github.com/maxjb-xyz/reverb/internal/play"
 	"github.com/maxjb-xyz/reverb/internal/playback"
+	"github.com/maxjb-xyz/reverb/internal/playlistshare"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/request"
 	"github.com/maxjb-xyz/reverb/internal/resolver"
@@ -42,9 +42,11 @@ type Streamer interface {
 	Stream(ctx context.Context, q string, t core.EntityType) <-chan search.Envelope
 }
 
-// EventSubscriber is the EventBus slice the WS handler needs.
+// EventSubscriber is the EventBus slice the API needs: the WebSocket listens, and
+// playlist handlers announce changes.
 type EventSubscriber interface {
 	Subscribe(topic string) (<-chan events.Event, func())
+	Publish(ev events.Event)
 }
 
 // DownloadManager is the subset of *download.Manager the API needs. Stop is used
@@ -63,16 +65,11 @@ type DownloadManager interface {
 	Stop()
 }
 
-// PlaylistOwnerStore is the persistence slice the playlist-ownership checks need.
-// *db.Queries (from store.Store.Q()) satisfies it directly. It is intentionally
-// separate from the playlistsync.Service (which the background scheduler also
-// drives, and which must stay owner-agnostic): owner scoping lives ONLY in the
-// API handlers. When nil, ownership scoping is disabled (legacy/test fallback).
-type PlaylistOwnerStore interface {
-	ListSyncedPlaylistsCountForOwner(ctx context.Context, ownerUserID sql.NullString) ([]db.ListSyncedPlaylistsCountForOwnerRow, error)
-	GetSyncedPlaylistOwner(ctx context.Context, id string) (sql.NullString, error)
-	SetSyncedPlaylistOwner(ctx context.Context, arg db.SetSyncedPlaylistOwnerParams) error
-}
+// PlaylistOwnerStore is the persistence slice the playlist access checks need.
+// *db.Queries (from store.Store.Q()) satisfies it directly. Who may do what is
+// decided ONLY in the API handlers: playlistsync.Service, which the background
+// scheduler also drives, doesn't check. When nil, only admins get in.
+type PlaylistOwnerStore = playlistshare.Store
 
 // AdapterStore is the persistence slice the adapter + settings handlers need.
 // *db.Queries (from store.Store.Q()) satisfies it directly.
@@ -121,9 +118,8 @@ type Deps struct {
 	Sync             SyncService
 	Events           EventSubscriber
 	Adapters         AdapterStore
-	// PlaylistOwner backs the playlist-ownership checks in the API handlers.
-	// When nil, ownership scoping is disabled (handlers fall back to unscoped
-	// behavior) — used by handler tests that authenticate as the admin owner.
+	// PlaylistOwner backs the playlist access checks in the API handlers. When
+	// nil, playlists are closed to everyone.
 	PlaylistOwner PlaylistOwnerStore
 	ConfigDirty   ConfigDirty
 	Reload        ServiceReloader
@@ -218,6 +214,10 @@ type Server struct {
 	djLineLimiter *rateLimiter
 	// signer makes and checks signed media links.
 	signer *mediaSigner
+	// shares decides who may do what with a playlist. Nil without a store.
+	shares *playlistshare.Service
+	// wsRecheckEvery is how often an open WebSocket's session is checked.
+	wsRecheckEvery time.Duration
 
 	// live holds the currently active services. Handlers read them through the
 	// getters under the RLock; reload swaps them under the write lock so adapter
@@ -242,6 +242,10 @@ func NewServer(deps Deps) *Server {
 	s.authLimiter = newRateLimiter(10, time.Minute, nil)
 	s.djSayLimiter = newRateLimiter(djSayPerMinute, time.Minute, nil)
 	s.djLineLimiter = newRateLimiter(djLinePerMinute, time.Minute, nil)
+	s.wsRecheckEvery = wsRecheckEvery
+	if deps.PlaylistOwner != nil {
+		s.shares = playlistshare.New(deps.PlaylistOwner, deps.Events)
+	}
 	s.signer = &mediaSigner{store: deps.Adapters, now: time.Now}
 	s.live.library = deps.Library
 	s.live.search = deps.SearchAggregator
@@ -363,11 +367,13 @@ func (s *Server) routes() {
 			pr.Get("/artist/{source}/{id}/profile", s.handleArtistProfile)
 			pr.Get("/artist/{source}/{id}/coverage", s.handleArtistCoverage)
 			pr.Get("/album/{source}/{id}", s.handleAlbumDetail)
-			// playlist READS stay on plain auth (ownership is enforced in-handler).
+			// playlist READS stay on plain auth (access is enforced in-handler), and
+			// so does leaving one: it needs no capability to get out.
 			pr.Get("/playlists", s.handleListSyncedPlaylists)
 			pr.Get("/playlists/external/{source}/{id}", s.handleExternalPlaylistPreview)
 			pr.Get("/playlists/{id}", s.handleSyncedPlaylistDetail)
 			pr.Get("/playlists/{id}/cover", s.handleServePlaylistCover)
+			pr.Post("/playlists/{id}/leave", s.handleLeavePlaylist)
 			// download queue READS stay on plain auth; the mutating controls
 			// (pause/resume/clear/cancel/retry) are gated below — the queue is a
 			// single global resource, so any authenticated user must not be able to
@@ -489,6 +495,11 @@ func (s *Server) routes() {
 				cr.Delete("/playlists/{id}/tracks", s.handleRemoveSyncedTrack)
 				cr.Post("/playlists/{id}/cover", s.handleUploadPlaylistCover)
 				cr.Put("/playlists/{id}/tracks/order", s.handleReorderSyncedTracks)
+				cr.Post("/playlists/{id}/copy", s.handleCopyPlaylist)
+				cr.Get("/playlists/{id}/sharing", s.handleGetPlaylistSharing)
+				cr.Put("/playlists/{id}/sharing", s.handlePutPlaylistSharing)
+				// Only people who can have a playlist to share get the names.
+				cr.Get("/people", s.handlePeople)
 			})
 
 			// request music: create/list own/cancel/batch.

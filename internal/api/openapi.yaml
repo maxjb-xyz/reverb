@@ -125,6 +125,55 @@ paths:
     get:
       summary: Current session check
       responses: { "200": { description: authenticated }, "401": { description: unauthorized } }
+  /users/{id}:
+    patch:
+      summary: >
+        Change a user's role, or disable or enable them. Disabling ends every
+        session of theirs, and enabling doesn't bring them back. Needs
+        can_manage_users.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                roleId: { type: string }
+                disabled: { type: boolean }
+      responses:
+        "200": { description: '{"ok":true}' }
+        "400": { description: bad body or unknown role }
+        "403": { description: missing capability }
+        "404": { description: no such user }
+        "409": { description: "the server owner is protected, or it would leave no administrator" }
+    delete:
+      summary: Delete a user. Needs can_manage_users.
+      description: >
+        Removes their sessions, requests, plays, listens, taste, mixes, Discover
+        picks, notifications, scrobble and Discord links, saved playback state and
+        unused invites. Their playlists move to the server owner. Past downloads,
+        used invites and decided requests stay, without their name. All of it
+        happens, or none of it.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: '{"ok":true}' }
+        "403": { description: missing capability }
+        "404": { description: no such user }
+        "409": { description: "the server owner is protected, or it would leave no administrator" }
+  /users/{id}/password:
+    post:
+      summary: Set a user's password and end all of their sessions. Needs can_manage_users.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { password: { type: string } }, required: [password] }
+      responses:
+        "200": { description: '{"ok":true}' }
+        "400": { description: missing or too weak a password }
+        "403": { description: missing capability }
   /account/profile:
     patch:
       summary: Change the current user's username
@@ -295,48 +344,6 @@ paths:
     get:
       summary: Cached discography coverage summary
       responses: { "200": { description: collection summary } }
-  /library/playlists:
-    get:
-      summary: List playlists
-      responses: { "200": { description: ok } }
-  /library/playlist/{id}:
-    get:
-      summary: One playlist with its tracks
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "200": { description: Playlist }, "404": { description: not found } }
-    put:
-      summary: Rename a playlist
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name: { type: string }
-              required: [name]
-      responses: { "200": { description: '{"ok":true}' }, "400": { description: name is required }, "502": { description: upstream error } }
-    delete:
-      summary: Delete a playlist
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "200": { description: '{"ok":true}' }, "502": { description: upstream error } }
-  /library/playlist/{id}/remove:
-    post:
-      summary: Remove tracks at given zero-based indices from a playlist
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                indices:
-                  type: array
-                  items: { type: integer }
-              required: [indices]
-      responses: { "200": { description: '{"ok":true}' }, "400": { description: indices is required }, "502": { description: upstream error } }
   /stream/{id}:
     get:
       summary: Stream a library track by id (Range supported)
@@ -557,12 +564,46 @@ paths:
       summary: Retry a failed/canceled download
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: DownloadJob }, "404": { description: not found } }
-  /synced-playlists:
+  /playlists:
     get:
-      summary: List imported (synced) playlists
-      responses: { "200": { description: array of SyncedPlaylist }, "500": { description: store error }, "503": { description: playlist sync unavailable } }
+      summary: The caller's own playlists, those shared with them by name, and those shared with everyone
+      description: >
+        For admins too: they can open any playlist by id, but only these are listed.
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Playlist" } }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
     post:
-      summary: Import a playlist by URL (idempotent on source+externalId)
+      summary: Create an empty playlist. Needs can_create_playlists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+              required: [name]
+      responses:
+        "201":
+          description: The new playlist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: name is required }
+        "403": { description: missing can_create_playlists }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/import:
+    post:
+      summary: Copy a playlist from another service into an editable one. Needs can_create_playlists.
+      description: >
+        Missing songs are downloaded if the caller has auto_approve. Importing the
+        same playlist again refreshes the caller's own import: the source decides
+        its songs and their order, and songs people added here are kept after
+        those. Someone else having imported it makes no difference.
       requestBody:
         required: true
         content:
@@ -571,44 +612,301 @@ paths:
               type: object
               properties:
                 url: { type: string }
-                downloadMissing: { type: boolean }
               required: [url]
       responses:
-        "200": { description: SyncedPlaylistDetail }
-        "400": { description: url is required }
-        "422": { description: bad or inaccessible playlist URL }
-        "503": { description: playlist sync unavailable }
-  /synced-playlists/{id}:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: url is missing or isn't a playlist link }
+        "403": { description: missing can_create_playlists }
+        "422": { description: the playlist could not be read }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/import-synced:
+    post:
+      summary: Import a playlist that keeps following its source. Needs can_create_playlists.
+      description: >
+        Its songs can't be edited here, by anyone, so each sync makes it an exact
+        copy of the source.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string }
+                downloadMissing: { type: boolean, description: ignored without auto_approve }
+              required: [url]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: url is missing or isn't a playlist link }
+        "403": { description: missing can_create_playlists }
+        "422": { description: the playlist could not be read }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/external/{source}/{id}:
     get:
-      summary: Synced-playlist detail with live per-track ownership
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      summary: Look at a playlist on another service without importing it
+      parameters:
+        - { name: source, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
       responses:
-        "200": { description: SyncedPlaylistDetail }
-        "404": { description: not found }
-        "503": { description: playlist sync unavailable }
+        "200": { description: the playlist and its songs, with which ones the library has }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: A playlist with its songs, and which ones the library has
+      description: >
+        Open to its owner, people it is shared with, everyone if it is shared with
+        everyone, and admins. On every playlist route anyone else gets the same 404
+        as for a playlist that doesn't exist. People who can see it but may not do
+        what they ask get a 403.
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+    put:
+      summary: Rename a playlist. Owner or admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+              required: [name]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: name is required }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
     delete:
-      summary: Delete a synced playlist
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "200": { description: ok }, "503": { description: playlist sync unavailable } }
-  /synced-playlists/{id}/sync:
+      summary: Delete a playlist for everyone. Owner or admin.
+      responses:
+        "200": { description: '{"ok":true}' }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/tracks:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     post:
-      summary: Re-fetch the playlist from its source now
+      summary: Add a song at the end. Owner, collaborator or admin.
+      description: >
+        A song that is already in is left as it is. If the library doesn't have the
+        song and the caller has auto_approve, it is downloaded. Changes made at the
+        same time by several people are all kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source: { type: string, description: "library, or the service the song is from" }
+                externalId: { type: string }
+                title: { type: string }
+                artist: { type: string }
+                album: { type: string }
+                isrc: { type: string }
+                durationMs: { type: integer }
+                coverArtId: { type: string }
+              required: [source, externalId, title]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: bad request }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "409": { description: the playlist follows its source }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+    delete:
+      summary: Remove a song. Owner, collaborator or admin.
+      parameters:
+        - { name: source, in: query, required: true, schema: { type: string } }
+        - { name: externalId, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: source and externalId are required }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "422": { description: the playlist follows its source }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/tracks/order:
+    put:
+      summary: Put the songs in a new order. Owner, collaborator or admin.
+      description: Songs that aren't in order, such as one just added by someone else, go last.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order: { type: array, items: { $ref: "#/components/schemas/TrackKey" } }
+              required: [order]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: bad request }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "409": { description: the playlist follows its source }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/cover:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: The cover uploaded for a playlist. Open to whoever can see the playlist.
+      responses:
+        "200": { description: Image }
+        "404": { description: "no cover, or not a playlist the caller may see" }
+    post:
+      summary: Upload a cover. Owner or admin.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image: { type: string, format: binary }
+              required: [image]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "400": { description: missing or unsupported image }
+        "409": { description: the playlist follows its source }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/copy:
+    post:
+      summary: Make the caller their own editable copy. Needs can_create_playlists, and access to the playlist.
+      description: >
+        The copy is private, doesn't follow the original and downloads nothing.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        "200": { description: SyncedPlaylistDetail }
-        "422": { description: sync failed }
-        "503": { description: playlist sync unavailable }
-  /synced-playlists/{id}/download-missing:
+        "201":
+          description: The new playlist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "403": { description: missing can_create_playlists }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/sharing:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: Who a playlist is shared with. Owner or admin.
+      responses:
+        "200":
+          description: Sharing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistSharing" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+    put:
+      summary: Replace who a playlist is shared with. Owner or admin.
+      description: >
+        Neither everyone nor members makes it private. People who lose access lose
+        it at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                everyone: { type: boolean, default: false }
+                members:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      role: { type: string, enum: [viewer, collaborator] }
+                    required: [id, role]
+      responses:
+        "200":
+          description: Sharing as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistSharing" }
+        "400": { description: "unknown person or role, someone listed twice, or the owner" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "409": { description: "a playlist that follows its source can't have collaborators" }
+  /playlists/{id}/leave:
     post:
-      summary: Enqueue downloads for the playlist's missing tracks
+      summary: Give up access to a playlist shared with the caller by name
+      description: One that is also shared with everyone stays visible.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: '{"ok":true}' }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "409": { description: it isn't shared with the caller by name }
+  /playlists/{id}/sync:
+    post:
+      summary: Fetch the playlist from its source now. Owner or admin.
+      description: >
+        On a playlist that follows its source this makes an exact copy. On any other
+        import, songs people added here are kept after the source's own. Auto-download
+        follows only if the caller has auto_approve. A scheduled sync goes by the
+        owner's capabilities instead.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          description: The playlist as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaylistDetail" }
+        "403": { description: "missing can_create_playlists, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "422": { description: the source could not be read }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/download-missing:
+    post:
+      summary: Download the songs the library doesn't have. Needs auto_approve, and access to the playlist.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
         "200": { description: array of DownloadJob }
-        "422": { description: could not enqueue }
-        "503": { description: playlist sync unavailable }
-  /synced-playlists/{id}/settings:
+        "403": { description: missing can_create_playlists or auto_approve }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /playlists/{id}/settings:
     put:
-      summary: Update auto-sync schedule + auto-download for a synced playlist
+      summary: Change syncing. Owner or admin.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       requestBody:
         required: true
@@ -619,11 +917,26 @@ paths:
               properties:
                 syncEnabled: { type: boolean }
                 intervalSec: { type: integer }
-                autoDownload: { type: boolean }
+                autoDownload: { type: boolean, description: turning it on needs auto_approve }
       responses:
-        "200": { description: ok }
-        "422": { description: update failed }
-        "503": { description: playlist sync unavailable }
+        "200": { description: '{"ok":true}' }
+        "400": { description: bad request }
+        "403": { description: "missing can_create_playlists or auto_approve, or not theirs to do" }
+        "404": { description: "no such playlist, or not one the caller may see" }
+        "503": { description: "playlists are unavailable, or the source isn't set up" }
+  /people:
+    get:
+      summary: Who the caller can share a playlist with. Needs can_create_playlists.
+      description: >
+        Every other enabled user of this server, by name. It says nothing else about
+        them, on purpose.
+      responses:
+        "200":
+          description: Sorted by name
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Person" } }
+        "403": { description: missing can_create_playlists }
   /downloads/batch:
     post:
       summary: Enqueue multiple downloads in one request
@@ -1277,6 +1590,14 @@ paths:
         is the EventBus topic (download.queued, download.progress,
         download.complete, download.failed, library.updated). Used by the client
         to flip a result to in-library, drive progress rings, and resync.
+        The server closes the socket with code 1008 when its session ends (signed
+        out, expired, password reset, account disabled or deleted). Don't
+        reconnect with the same token then. Role changes apply without a
+        reconnect.
+
+        playlist.changed {playlistId,change} goes to everyone who can see the
+        playlist, and to people who just lost access to it. change is songs,
+        details, sharing or deleted. Fetch the playlist again, and the list.
 
         The same socket carries the account's listening session (one per
         account, Spotify Connect style). A client joins as a device by sending
@@ -1469,6 +1790,80 @@ components:
         expiresAt: { type: integer, description: unix seconds }
         current: { type: boolean, description: the session making this request }
       required: [id, deviceName, deviceKind, createdAt, lastUsedAt, expiresAt, current]
+    Person:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+      required: [id, username]
+    TrackKey:
+      type: object
+      properties:
+        source: { type: string }
+        externalId: { type: string }
+      required: [source, externalId]
+    Playlist:
+      type: object
+      properties:
+        id: { type: string }
+        source: { type: string, description: "local, or the service it was imported from" }
+        externalId: { type: string }
+        name: { type: string }
+        coverUrl: { type: string }
+        mode: { type: string, enum: [once, synced], description: "synced follows its source, so its songs can't be edited" }
+        syncEnabled: { type: boolean }
+        syncIntervalSec: { type: integer }
+        autoDownload: { type: boolean }
+        lastSyncedAt: { type: integer, description: unix seconds }
+        trackCount: { type: integer }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        visibility: { type: string, enum: [private, people, everyone] }
+        role: { type: string, enum: [owner, collaborator, viewer], description: "the caller's; left out for an admin it isn't shared with" }
+        canEdit: { type: boolean, description: "the caller may add, remove and reorder songs" }
+        canManage: { type: boolean, description: "the caller may rename, delete and share it, and change its cover and syncing" }
+      required: [id, source, externalId, name, mode, syncEnabled, syncIntervalSec, autoDownload, lastSyncedAt, trackCount, canEdit, canManage]
+    PlaylistDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Playlist" }
+        - type: object
+          properties:
+            ownedCount: { type: integer }
+            totalCount: { type: integer }
+            tracks: { type: array, items: { $ref: "#/components/schemas/PlaylistTrack" } }
+          required: [ownedCount, totalCount, tracks]
+    PlaylistTrack:
+      type: object
+      properties:
+        state: { type: string, enum: [full, none], description: whether the library has the song }
+        libraryTrack: { $ref: "#/components/schemas/Track" }
+        externalRef: { type: object, description: "the song on its service, when the library lacks it" }
+        key: { $ref: "#/components/schemas/TrackKey" }
+        title: { type: string }
+        artist: { type: string }
+        album: { type: string }
+        trackNumber: { type: integer }
+        durationMs: { type: integer }
+        coverUrl: { type: string }
+        artistExternalId: { type: string }
+        albumExternalId: { type: string }
+        addedBy: { $ref: "#/components/schemas/Person" }
+        addedAt: { type: integer, description: "unix seconds. Set on songs somebody added here, not on imported ones. addedBy is missing when that user is gone or it was never recorded." }
+      required: [state, title, artist, trackNumber, durationMs]
+    PlaylistSharing:
+      type: object
+      properties:
+        everyone: { type: boolean, description: everyone on this server may play and copy it }
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              username: { type: string }
+              role: { type: string, enum: [viewer, collaborator] }
+            required: [id, username, role]
+      required: [everyone, members]
     Error:
       type: object
       properties:

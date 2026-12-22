@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, ApiError } from './api'
-import type { SyncedPlaylist, SyncedPlaylistDetail, DownloadJob, ExternalPlaylist } from './types'
+import type { SyncedPlaylist, SyncedPlaylistDetail, DownloadJob, ExternalPlaylist, PersonRef, PlaylistSharing } from './types'
 
 const BASE = '/api/v1'
 
@@ -25,6 +25,39 @@ export function useSyncedPlaylist(id: string) {
     queryFn: () => api.get<SyncedPlaylistDetail>(`/playlists/${encodeURIComponent(id)}`),
     enabled: !!id,
   })
+}
+
+/** Who a playlist is shared with. Only its owner and admins may ask. */
+export function usePlaylistSharing(id: string) {
+  return useQuery({
+    queryKey: ['playlist-sharing', id],
+    queryFn: () => api.get<PlaylistSharing>(`/playlists/${encodeURIComponent(id)}/sharing`),
+  })
+}
+
+/** The other users of this server, to share with. */
+export function usePeople() {
+  return useQuery({
+    queryKey: ['people'],
+    queryFn: () => api.get<PersonRef[]>('/people'),
+  })
+}
+
+export function updatePlaylistSharing(id: string, sharing: PlaylistSharing): Promise<PlaylistSharing> {
+  return api.put<PlaylistSharing>(`/playlists/${encodeURIComponent(id)}/sharing`, {
+    everyone: sharing.everyone,
+    members: sharing.members.map(({ id, role }) => ({ id, role })),
+  })
+}
+
+/** Give up access to a playlist someone shared with you by name. */
+export function leavePlaylist(id: string): Promise<unknown> {
+  return api.post(`/playlists/${encodeURIComponent(id)}/leave`)
+}
+
+/** Make your own editable copy. */
+export function copyPlaylist(id: string): Promise<SyncedPlaylistDetail> {
+  return api.post<SyncedPlaylistDetail>(`/playlists/${encodeURIComponent(id)}/copy`)
 }
 
 export function importPlaylist(url: string, downloadMissing: boolean): Promise<SyncedPlaylistDetail> {

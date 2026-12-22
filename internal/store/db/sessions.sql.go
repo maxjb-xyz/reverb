@@ -84,6 +84,15 @@ func (q *Queries) DeleteSessionForUser(ctx context.Context, arg DeleteSessionFor
 	return result.RowsAffected()
 }
 
+const deleteSessionsForUser = `-- name: DeleteSessionsForUser :exec
+DELETE FROM sessions WHERE user_id = ?
+`
+
+func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deleteSessionsForUser, userID)
+	return err
+}
+
 const deleteSessionsForUserExcept = `-- name: DeleteSessionsForUserExcept :exec
 DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?
 `

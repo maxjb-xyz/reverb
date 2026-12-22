@@ -29,6 +29,39 @@ type SyncedPlaylist struct {
 	AutoDownload    bool   `json:"autoDownload"`
 	LastSyncedAt    int64  `json:"lastSyncedAt"`
 	TrackCount      int    `json:"trackCount"`
+	PlaylistSharing
+}
+
+// PlaylistSharing is who a playlist belongs to and what the caller may do with
+// it. The API fills it in for the user asking.
+type PlaylistSharing struct {
+	OwnerID   string `json:"ownerId,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
+	// Visibility is "private", "people" (chosen people) or "everyone".
+	Visibility string `json:"visibility,omitempty"`
+	// Role is "owner", "collaborator" or "viewer". It is empty for an admin
+	// looking at a playlist that isn't shared with them.
+	Role string `json:"role,omitempty"`
+	// CanEdit: may add, remove and reorder songs.
+	CanEdit bool `json:"canEdit"`
+	// CanManage: may rename, delete, share and change the cover and syncing.
+	CanManage bool `json:"canManage"`
+}
+
+// PlaylistEvent tells people that a playlist they can see has changed.
+type PlaylistEvent struct {
+	PlaylistID string `json:"playlistId"`
+	// Change is "songs", "details", "sharing" or "deleted".
+	Change string `json:"change"`
+	// Who to tell. Never sent.
+	UserIDs  []string `json:"-"`
+	Everyone bool     `json:"-"`
+}
+
+// PersonRef names a user of this server.
+type PersonRef struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
 }
 
 // SyncedPlaylistDetail adds live per-track ownership (mirrors AlbumDetail).

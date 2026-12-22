@@ -502,6 +502,8 @@ type Builder struct {
 	// canonicalMinter is set by SetCanonicalMinter (Task 5) so BuildSyncService can
 	// forward it to playlistsync.Service via WithCanonicalMinter. Nil-safe.
 	canonicalMinter playlistsync.CanonicalMinter
+	// mayDownload is set by SetDownloadCheck.
+	mayDownload func(ctx context.Context, userID string) bool
 	// voiceReg holds the DJ voice adapters. Optional: nil means Build never
 	// produces a voice.
 	voiceReg *registry.Registry
@@ -542,6 +544,13 @@ func (b *Builder) SetResolverProvider(p func() BindingResolver) {
 // never called, minting is silently skipped in the sync service.
 func (b *Builder) SetCanonicalMinter(m playlistsync.CanonicalMinter) {
 	b.canonicalMinter = m
+}
+
+// SetDownloadCheck tells scheduled playlist syncs how to find out whether a
+// playlist's owner may download. Call before Build; if never called, those syncs
+// download nothing.
+func (b *Builder) SetDownloadCheck(may func(ctx context.Context, userID string) bool) {
+	b.mayDownload = may
 }
 
 // NewBuilder constructs a Builder. clock may be nil (download.NewManager applies

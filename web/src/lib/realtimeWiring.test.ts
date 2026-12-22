@@ -7,7 +7,7 @@ import { useDownloads } from './downloadStore'
 import { useLibraryRevision } from './libraryRevisionStore'
 import { useRequestStore } from './requestApi'
 import { useNotificationStore } from './notificationApi'
-import { useAuthStore } from './authStore'
+import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import type { WebSocketLike } from './realtime'
 import type { Request } from './requestApi'
@@ -56,12 +56,17 @@ vi.mock('./notificationApi', async (importOriginal) => {
   }
 })
 
+vi.mock('./authStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./authStore')>()),
+  fetchMe: vi.fn(),
+}))
+
 // A controllable stub socket the test drives.
 const sockets: StubSocket[] = []
 class StubSocket implements WebSocketLike {
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev?: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
   closed = false
   url: string
@@ -104,6 +109,31 @@ describe('useRealtime', () => {
   function wrapper({ children }: { children: ReactNode }) {
     return createElement(QueryClientProvider, { client: qc }, children)
   }
+
+  it('refetches a playlist when it changes, and all of them after a reconnect', () => {
+    vi.useFakeTimers()
+    mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
+    try {
+      const { unmount } = renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      act(() => sockets[0].onopen?.())
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      act(() => sockets[0].onmessage?.(frame('playlist.changed', { playlistId: 'p1', change: 'songs' })))
+      expect(invalidateSpy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: string[] }).queryKey)).toEqual([
+        ['synced-playlists'], ['synced-playlist', 'p1'], ['playlist-sharing', 'p1'],
+      ])
+      invalidateSpy.mockClear()
+      act(() => {
+        sockets[0].onclose?.()
+        vi.advanceTimersByTime(60_000)
+      })
+      act(() => sockets[1].onopen?.())
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlists'] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlist'] })
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('updates the store on progress, plays a play-when-ready completion, and invalidates', () => {
     // Seed a job started with playWhenReady so completion auto-plays.
@@ -471,5 +501,33 @@ describe('useRealtime', () => {
 
     expect(useNotificationStore.getState().byId['notif3']).toBeDefined()
     expect(useNotificationStore.getState().unread).toBe(0)
+  })
+
+  describe('when the server closes the socket', () => {
+    const original = window.location
+    const reload = vi.fn()
+    beforeEach(() => {
+      reload.mockReset()
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload } })
+      return () => Object.defineProperty(window, 'location', { configurable: true, value: original })
+    })
+
+    it('goes back to the login page when the session has ended', async () => {
+      vi.mocked(fetchMe).mockResolvedValue(null)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    })
+
+    it('stays when another tab has signed in again, and on ordinary drops', async () => {
+      vi.mocked(fetchMe).mockReset()
+      vi.mocked(fetchMe).mockResolvedValue({ id: 'u1' } as never)
+      renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      sockets[0].onclose?.({ code: 1006 })
+      expect(fetchMe).not.toHaveBeenCalled()
+      sockets[0].onclose?.({ code: 1008 })
+      await vi.waitFor(() => expect(fetchMe).toHaveBeenCalled())
+      expect(reload).not.toHaveBeenCalled()
+    })
   })
 })

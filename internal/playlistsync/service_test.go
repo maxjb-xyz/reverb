@@ -22,6 +22,9 @@ func track(id string) core.ExternalResult {
 	return core.ExternalResult{Source: "spotify", ExternalID: id, Title: id, Type: core.EntityTrack}
 }
 
+// me may download, like everyone could before accounts.
+var me = Actor{UserID: "u1", CanDownload: true}
+
 // seqID returns a func() string that yields "sp1", "sp2", … on each call.
 func seqID() func() string {
 	var n atomic.Int64
@@ -160,7 +163,9 @@ type memRow struct {
 
 type memStore struct {
 	rows  map[string]*memRow // id → row
-	index map[string]string  // "source:externalID" → id
+	index map[string]string  // "owner:source:externalID" → id
+	// beforeSave runs ahead of every song save, to slip another edit in.
+	beforeSave func()
 }
 
 func newMemStore() *memStore {
@@ -170,15 +175,10 @@ func newMemStore() *memStore {
 	}
 }
 
-func (ms *memStore) Upsert(_ context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (string, error) {
-	key := p.Source + ":" + p.ExternalID
+func (ms *memStore) Create(_ context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (string, bool, error) {
+	key := p.OwnerID + ":" + p.Source + ":" + p.ExternalID
 	if existingID, ok := ms.index[key]; ok {
-		// update tracklist
-		row := ms.rows[existingID]
-		row.TracksJSON = tracksJSON
-		row.Name = p.Name
-		row.CoverURL = p.CoverURL
-		return existingID, nil
+		return existingID, false, nil
 	}
 	id := p.ID
 	if id == "" {
@@ -189,17 +189,19 @@ func (ms *memStore) Upsert(_ context.Context, p core.SyncedPlaylist, tracksJSON 
 		mode = "synced"
 	}
 	ms.rows[id] = &memRow{SyncedRow{
-		ID:         id,
-		Source:     p.Source,
-		ExternalID: p.ExternalID,
-		Name:       p.Name,
-		CoverURL:   p.CoverURL,
-		TracksJSON: tracksJSON,
-		CreatedAt:  createdAt,
-		Mode:       mode,
+		ID:           id,
+		Source:       p.Source,
+		ExternalID:   p.ExternalID,
+		Name:         p.Name,
+		CoverURL:     p.CoverURL,
+		TracksJSON:   tracksJSON,
+		CreatedAt:    createdAt,
+		LastSyncedAt: createdAt,
+		OwnerID:      p.OwnerID,
+		Mode:         mode,
 	}}
 	ms.index[key] = id
-	return id, nil
+	return id, true, nil
 }
 
 func (ms *memStore) Get(_ context.Context, id string) (SyncedRow, error) {
@@ -239,15 +241,42 @@ func (ms *memStore) ListDue(_ context.Context, now int64) ([]SyncedRow, error) {
 	return out, nil
 }
 
-func (ms *memStore) UpdateTracks(_ context.Context, id, name, coverURL, tracksJSON string, lastSyncedAt int64) error {
+func (ms *memStore) SaveTracks(ctx context.Context, id string, revision int64, tracksJSON string, at int64) (bool, error) {
 	r, ok := ms.rows[id]
 	if !ok {
-		return fmt.Errorf("synced playlist %q not found", id)
+		return false, nil
+	}
+	return ms.SaveFromSource(ctx, id, revision, r.Name, r.CoverURL, tracksJSON, at)
+}
+
+func (ms *memStore) SaveFromSource(_ context.Context, id string, revision int64, name, coverURL, tracksJSON string, at int64) (bool, error) {
+	if ms.beforeSave != nil {
+		ms.beforeSave()
+	}
+	r, ok := ms.rows[id]
+	if !ok || r.Revision != revision {
+		return false, nil
+	}
+	r.Name, r.CoverURL, r.TracksJSON, r.LastSyncedAt = name, coverURL, tracksJSON, at
+	r.Revision++
+	return true, nil
+}
+
+func (ms *memStore) SetName(_ context.Context, id, name string) error {
+	r, ok := ms.rows[id]
+	if !ok {
+		return ErrNotFound
 	}
 	r.Name = name
+	return nil
+}
+
+func (ms *memStore) SetCover(_ context.Context, id, coverURL string) error {
+	r, ok := ms.rows[id]
+	if !ok {
+		return ErrNotFound
+	}
 	r.CoverURL = coverURL
-	r.TracksJSON = tracksJSON
-	r.LastSyncedAt = lastSyncedAt
 	return nil
 }
 
@@ -267,7 +296,7 @@ func (ms *memStore) Delete(_ context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("synced playlist %q not found", id)
 	}
-	key := r.Source + ":" + r.ExternalID
+	key := r.OwnerID + ":" + r.Source + ":" + r.ExternalID
 	delete(ms.index, key)
 	delete(ms.rows, id)
 	return nil
@@ -343,7 +372,7 @@ func TestImportThenDetailComputesOwnership(t *testing.T) {
 		meta:  map[string]core.Track{"t1": {ArtistID: "ar1", AlbumID: "al1", CoverArtID: "cv1"}},
 	}
 	svc := NewService(src, m, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "https://open.spotify.com/playlist/PL", false)
+	det, err := svc.Import(context.Background(), me, "https://open.spotify.com/playlist/PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +400,7 @@ func TestImportStampsLastSyncedAt(t *testing.T) {
 	store := newMemStore()
 	const importTime int64 = 1717_000_000
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return importTime }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,10 +422,10 @@ func TestSyncReplacesTracklist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, _ := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	// Spotify playlist gains a track; sync must reflect it.
 	src.playlists["PL"] = core.ExternalPlaylist{Source: "spotify", ExternalID: "PL", Name: "Chill", Tracks: []core.ExternalResult{track("t1"), track("t3")}}
-	det2, err := svc.Sync(context.Background(), det.ID)
+	det2, err := svc.Sync(context.Background(), me, det.ID)
 	if err != nil || det2.TotalCount != 2 {
 		t.Fatalf("sync should reflect 2 tracks, got %+v err=%v", det2, err)
 	}
@@ -408,8 +437,8 @@ func TestImportSamePlaylistTwiceReturnsSameID(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det1, err1 := svc.Import(context.Background(), "spotify:playlist:PL", false)
-	det2, err2 := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det1, err1 := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
+	det2, err2 := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err1 != nil || err2 != nil {
 		t.Fatalf("import errors: %v / %v", err1, err2)
 	}
@@ -424,7 +453,7 @@ func TestImportWithDownloadMissingEnqueues(t *testing.T) {
 	}}
 	dl := &fakeDownloader{}
 	svc := NewService(src, fakeMatcher{}, dl, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	_, err := svc.Import(context.Background(), "https://open.spotify.com/playlist/PL", true)
+	_, err := svc.Import(context.Background(), me, "https://open.spotify.com/playlist/PL", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,8 +489,8 @@ func TestListReturnsAllImported(t *testing.T) {
 		"PL2": {Source: "spotify", ExternalID: "PL2", Name: "B", Tracks: []core.ExternalResult{track("t2")}},
 	}}
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	svc.Import(context.Background(), "spotify:playlist:PL1", false) //nolint
-	svc.Import(context.Background(), "spotify:playlist:PL2", false) //nolint
+	svc.Import(context.Background(), me, "spotify:playlist:PL1", false) //nolint
+	svc.Import(context.Background(), me, "spotify:playlist:PL2", false) //nolint
 	list, err := svc.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +506,7 @@ func TestDeleteRemovesPlaylist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, _ := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err := svc.Delete(context.Background(), det.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +522,7 @@ func TestSyncErrorPreservesTracklist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatalf("import error: %v", err)
 	}
@@ -504,7 +533,7 @@ func TestSyncErrorPreservesTracklist(t *testing.T) {
 	// Simulate the source becoming unavailable.
 	src.err = fmt.Errorf("spotify unavailable")
 
-	_, syncErr := svc.Sync(context.Background(), det.ID)
+	_, syncErr := svc.Sync(context.Background(), me, det.ID)
 	if syncErr == nil {
 		t.Fatal("Sync should have returned an error when source fails")
 	}
@@ -534,7 +563,7 @@ func TestDetailCoverURLFromExternalTrack(t *testing.T) {
 	}}
 	// No tracks owned — the track should appear as CoverageNone with CoverURL from ext.
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +594,7 @@ func TestDetailCoverURLOwnedTrackFallsBackToExternal(t *testing.T) {
 	}}
 	m := fakeMatcher{owned: map[string]string{"t-owned": "lib-1"}}
 	svc := NewService(src, m, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,8 +619,8 @@ func TestListTrackCountViaSQLCount(t *testing.T) {
 		"PL2": {Source: "spotify", ExternalID: "PL2", Name: "One", Tracks: []core.ExternalResult{track("x")}},
 	}}
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	svc.Import(context.Background(), "spotify:playlist:PL1", false) //nolint
-	svc.Import(context.Background(), "spotify:playlist:PL2", false) //nolint
+	svc.Import(context.Background(), me, "spotify:playlist:PL1", false) //nolint
+	svc.Import(context.Background(), me, "spotify:playlist:PL2", false) //nolint
 
 	list, err := svc.List(context.Background())
 	if err != nil {
@@ -627,7 +656,7 @@ func TestDetailCarriesArtistAlbumExternalIDs(t *testing.T) {
 	}}
 	m := fakeMatcher{owned: map[string]string{"t-owned": "lib-owned-1"}}
 	svc := NewService(src, m, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +717,7 @@ func TestImportOnceCreatesManagedPlaylist(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(src, matcher, dl, store, nil, func() int64 { return 100 }, seqID(), nil)
 
-	det, err := svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	det, err := svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 	if err != nil {
 		t.Fatalf("ImportOnce: %v", err)
 	}
@@ -736,7 +765,7 @@ func TestImportOnceCreatesManagedPlaylist(t *testing.T) {
 func TestImportOnce_BadURL(t *testing.T) {
 	src := &fakeSource{}
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
-	_, err := svc.ImportOnce(context.Background(), "https://example.com/not-a-playlist")
+	_, err := svc.ImportOnce(context.Background(), me, "https://example.com/not-a-playlist")
 	if err == nil {
 		t.Fatal("expected ErrNotPlaylistURL, got nil")
 	}
@@ -762,7 +791,7 @@ func TestDetailLibrarySourceTrack(t *testing.T) {
 	m := fakeMatcher{owned: map[string]string{storedID: storedID}}
 	store := newMemStore()
 	svc := NewService(src, m, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -787,12 +816,12 @@ func TestAddTrackAppendsAndDedupes(t *testing.T) {
 	dl := &fakeDownloader{}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, dl, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	det, _ := svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 	initialEnqueues := len(dl.calls) // t1 was enqueued on import
 
 	// Add a new track.
 	newTrack := core.ExternalResult{Source: "spotify", ExternalID: "t-new", Title: "New", Type: core.EntityTrack}
-	det2, err := svc.AddTrack(context.Background(), det.ID, newTrack)
+	det2, err := svc.AddTrack(context.Background(), me, det.ID, newTrack)
 	if err != nil {
 		t.Fatalf("AddTrack: %v", err)
 	}
@@ -804,7 +833,7 @@ func TestAddTrackAppendsAndDedupes(t *testing.T) {
 	}
 
 	// Adding the same track again should be a no-op (dedupe).
-	det3, err := svc.AddTrack(context.Background(), det.ID, newTrack)
+	det3, err := svc.AddTrack(context.Background(), me, det.ID, newTrack)
 	if err != nil {
 		t.Fatalf("AddTrack dedupe: %v", err)
 	}
@@ -824,10 +853,10 @@ func TestAddTrackNotEditableOnSyncedPlaylist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, _ := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 
 	newTrack := core.ExternalResult{Source: "spotify", ExternalID: "t-new", Title: "New", Type: core.EntityTrack}
-	_, err := svc.AddTrack(context.Background(), det.ID, newTrack)
+	_, err := svc.AddTrack(context.Background(), me, det.ID, newTrack)
 	if !errors.Is(err, ErrNotEditable) {
 		t.Fatalf("expected ErrNotEditable, got %v", err)
 	}
@@ -841,7 +870,7 @@ func TestRemoveTrackRemovesEntry(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	det, _ := svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 
 	det2, err := svc.RemoveTrack(context.Background(), det.ID, "spotify", "t1")
 	if err != nil {
@@ -869,7 +898,7 @@ func TestCreateManagedCreatesLocalModeOncePlaylist(t *testing.T) {
 		seqID(),
 		nil,
 	)
-	det, err := svc.CreateManaged(context.Background(), "My New Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "My New Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -908,12 +937,12 @@ func TestCreateManagedCreatesLocalModeOncePlaylist(t *testing.T) {
 func TestNilSrcSpotifyMethodsReturnErrSpotifyNotConfigured(t *testing.T) {
 	svc := NewService(nil, fakeMatcher{}, &fakeDownloader{}, newMemStore(), nil, func() int64 { return 100 }, seqID(), nil)
 
-	_, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	_, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if !errors.Is(err, ErrSpotifyNotConfigured) {
 		t.Fatalf("Import with nil src: want ErrSpotifyNotConfigured, got %v", err)
 	}
 
-	_, err = svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	_, err = svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 	if !errors.Is(err, ErrSpotifyNotConfigured) {
 		t.Fatalf("ImportOnce with nil src: want ErrSpotifyNotConfigured, got %v", err)
 	}
@@ -921,7 +950,7 @@ func TestNilSrcSpotifyMethodsReturnErrSpotifyNotConfigured(t *testing.T) {
 	// Seed a row so Sync can attempt to look up the playlist.
 	store := newMemStore()
 	svc2 := NewService(nil, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	_, err = svc2.Sync(context.Background(), "nonexistent-id")
+	_, err = svc2.Sync(context.Background(), me, "nonexistent-id")
 	if !errors.Is(err, ErrSpotifyNotConfigured) {
 		t.Fatalf("Sync with nil src: want ErrSpotifyNotConfigured, got %v", err)
 	}
@@ -937,7 +966,7 @@ func TestNilSrcManagedPlaylistOpsWork(t *testing.T) {
 	svc := NewService(nil, m, &fakeDownloader{}, store, nil, func() int64 { return 200 }, seqID(), nil)
 
 	// CreateManaged works.
-	det, err := svc.CreateManaged(context.Background(), "No Spotify Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "No Spotify Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -969,7 +998,7 @@ func TestNilSrcManagedPlaylistOpsWork(t *testing.T) {
 	// AddTrack works (library entry — Detail re-resolves it via the matcher,
 	// which has lib-t1 owned, so it stays CoverageFull).
 	entry := core.ExternalResult{Source: "library", ExternalID: "lib-t1", Title: "Track 1", Type: core.EntityTrack}
-	det2, err := svc.AddTrack(context.Background(), det.ID, entry)
+	det2, err := svc.AddTrack(context.Background(), me, det.ID, entry)
 	if err != nil {
 		t.Fatalf("AddTrack: %v", err)
 	}
@@ -1234,7 +1263,7 @@ func TestSetCoverUpdatesCoverURL(t *testing.T) {
 		fakeMatcher{}, &fakeDownloader{}, store, nil,
 		func() int64 { return 100 }, seqID(), nil,
 	)
-	det, err := svc.CreateManaged(context.Background(), "My Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "My Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -1264,7 +1293,7 @@ func TestSetCoverNotEditableOnSyncedPlaylist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, _ := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 
 	_, err := svc.SetCover(context.Background(), det.ID, "/some/url")
 	if !errors.Is(err, ErrNotEditable) {
@@ -1283,7 +1312,7 @@ func TestReorderTracksReordersCorrectly(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	det, _ := svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 
 	// Reorder: t3 first, then t1 (t2 not in order → appended at end)
 	order := []core.TrackKey{
@@ -1316,7 +1345,7 @@ func TestReorderTracksIgnoresUnknownKeys(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.ImportOnce(context.Background(), "spotify:playlist:PL")
+	det, _ := svc.ImportOnce(context.Background(), me, "spotify:playlist:PL")
 
 	order := []core.TrackKey{
 		{Source: "spotify", ExternalID: "no-such"},
@@ -1344,7 +1373,7 @@ func TestReorderTracksNotEditableOnSyncedPlaylist(t *testing.T) {
 	}}
 	store := newMemStore()
 	svc := NewService(src, fakeMatcher{}, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, _ := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, _ := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 
 	_, err := svc.ReorderTracks(context.Background(), det.ID, []core.TrackKey{{Source: "spotify", ExternalID: "t1"}})
 	if !errors.Is(err, ErrNotEditable) {
@@ -1383,7 +1412,7 @@ func TestDetailSetsKeyOnAllRows(t *testing.T) {
 	m := fakeMatcher{owned: map[string]string{"lib-t1": "lib-t1", "sp-t2": "lib-match-1"}}
 	store := newMemStore()
 	svc := NewService(src, m, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1458,7 +1487,7 @@ func TestDetailEmptyPlaylistHasNonNilTracks(t *testing.T) {
 		seqID(),
 		nil,
 	)
-	det, err := svc.CreateManaged(context.Background(), "Empty Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "Empty Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -1499,7 +1528,7 @@ func TestDetailLibrarySourceTrackCoverArtID(t *testing.T) {
 		meta:  map[string]core.Track{storedID: {CoverArtID: freshCover}},
 	}
 	svc := NewService(src, m, &fakeDownloader{}, store, nil, func() int64 { return 100 }, seqID(), nil)
-	det, err := svc.Import(context.Background(), "spotify:playlist:PL", false)
+	det, err := svc.Import(context.Background(), me, "spotify:playlist:PL", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1882,7 +1911,7 @@ func TestTask5_MintAtPersist_LibraryTrack(t *testing.T) {
 	minter := &fakeCanonicalMinter{nextID: func(_ catalog.Identity) string { return "trk_minted_lib" }}
 	svc := newSvcWithMinter(fakeMatcher{owned: map[string]string{}}, store, minter)
 
-	det, err := svc.CreateManaged(context.Background(), "My Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "My Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -1897,7 +1926,7 @@ func TestTask5_MintAtPersist_LibraryTrack(t *testing.T) {
 		ISRC:       "USABC1234567",
 		Type:       core.EntityTrack,
 	}
-	_, err = svc.AddTrack(context.Background(), det.ID, libraryTrack)
+	_, err = svc.AddTrack(context.Background(), me, det.ID, libraryTrack)
 	if err != nil {
 		t.Fatalf("AddTrack: %v", err)
 	}
@@ -1948,7 +1977,7 @@ func TestTask5_MintAtPersist_ExternalTrackNotMinted(t *testing.T) {
 	minter := &fakeCanonicalMinter{}
 	svc := newSvcWithMinter(fakeMatcher{owned: map[string]string{}}, store, minter)
 
-	det, err := svc.CreateManaged(context.Background(), "External Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "External Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -1962,7 +1991,7 @@ func TestTask5_MintAtPersist_ExternalTrackNotMinted(t *testing.T) {
 		DurationMs: 200000,
 		Type:       core.EntityTrack,
 	}
-	_, err = svc.AddTrack(context.Background(), det.ID, externalTrack)
+	_, err = svc.AddTrack(context.Background(), me, det.ID, externalTrack)
 	if err != nil {
 		t.Fatalf("AddTrack: %v", err)
 	}
@@ -1981,7 +2010,7 @@ func TestTask5_NilMinter_NoMintNoPanic(t *testing.T) {
 	svc := NewService(nil, fakeMatcher{owned: map[string]string{}}, &fakeDownloader{}, store, nil,
 		func() int64 { return 100 }, seqID(), nil)
 
-	det, err := svc.CreateManaged(context.Background(), "Nil Minter Playlist")
+	det, err := svc.CreateManaged(context.Background(), me, "Nil Minter Playlist")
 	if err != nil {
 		t.Fatalf("CreateManaged: %v", err)
 	}
@@ -1996,7 +2025,7 @@ func TestTask5_NilMinter_NoMintNoPanic(t *testing.T) {
 		Type:       core.EntityTrack,
 	}
 	// Must not panic.
-	_, err = svc.AddTrack(context.Background(), det.ID, libraryTrack)
+	_, err = svc.AddTrack(context.Background(), me, det.ID, libraryTrack)
 	if err != nil {
 		t.Fatalf("AddTrack with nil minter: %v", err)
 	}

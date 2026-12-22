@@ -20,6 +20,25 @@ func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
 	return value, err
 }
 
+const savePlaybackState = `-- name: SavePlaybackState :exec
+INSERT INTO settings (key, value)
+SELECT CAST(?1 AS TEXT), CAST(?2 AS TEXT)
+WHERE EXISTS (SELECT 1 FROM users WHERE 'playback:' || users.id = CAST(?1 AS TEXT))
+ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`
+
+type SavePlaybackStateParams struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// Saves happen in the background, so one can come after the account was
+// deleted. It must not bring the row back.
+func (q *Queries) SavePlaybackState(ctx context.Context, arg SavePlaybackStateParams) error {
+	_, err := q.db.ExecContext(ctx, savePlaybackState, arg.Key, arg.Value)
+	return err
+}
+
 const upsertSetting = `-- name: UpsertSetting :exec
 INSERT INTO settings (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value

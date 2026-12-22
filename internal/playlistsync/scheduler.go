@@ -37,7 +37,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
-		if _, err := s.svc.Sync(ctx, r.ID); err != nil {
+		if err := s.svc.syncDue(ctx, r); err != nil {
 			log.Printf("playlistsync scheduler: sync playlist %q error: %v", r.ID, err)
 			continue
 		}

@@ -79,12 +79,21 @@ type SettingsStore interface {
 	UpsertSetting(ctx context.Context, key, value string) error
 }
 
+// Store keeps playlists. Song lists are saved against the revision they were
+// read at: ok is false when the playlist has changed since (or is gone), and
+// the caller then reads it again and redoes its change.
 type Store interface {
-	Upsert(ctx context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (string, error) // returns id
+	// Create adds a playlist for p.OwnerID. If they already have that external
+	// playlist it changes nothing and returns that one's id, with created false.
+	Create(ctx context.Context, p core.SyncedPlaylist, tracksJSON string, createdAt int64) (id string, created bool, err error)
 	Get(ctx context.Context, id string) (row SyncedRow, err error)
 	List(ctx context.Context) ([]SyncedRow, error)
 	ListDue(ctx context.Context, now int64) ([]SyncedRow, error)
-	UpdateTracks(ctx context.Context, id, name, coverURL, tracksJSON string, lastSyncedAt int64) error
+	SaveTracks(ctx context.Context, id string, revision int64, tracksJSON string, lastSyncedAt int64) (ok bool, err error)
+	// SaveFromSource is SaveTracks plus the source's name and cover.
+	SaveFromSource(ctx context.Context, id string, revision int64, name, coverURL, tracksJSON string, lastSyncedAt int64) (ok bool, err error)
+	SetName(ctx context.Context, id, name string) error
+	SetCover(ctx context.Context, id, coverURL string) error
 	UpdateSettings(ctx context.Context, id string, enabled bool, intervalSec int, autoDownload bool) error
 	Delete(ctx context.Context, id string) error
 }
@@ -98,6 +107,8 @@ type SyncedRow struct {
 	SyncEnabled, AutoDownload                          bool
 	SyncIntervalSec                                    int
 	LastSyncedAt, CreatedAt                            int64
+	OwnerID                                            string // empty on playlists from before accounts
+	Revision                                           int64
 	TrackCount                                         int // set by List; zero means "not pre-counted, fall back to TracksJSON"
 }
 
@@ -113,6 +124,142 @@ type Service struct {
 	newID           func() string
 	resolve         func() BindingResolver // optional provider; Tasks 4-5 add call sites
 	canonicalMinter CanonicalMinter        // optional; Task 5 mints canonical ids at persist time
+	mayDownload     func(ctx context.Context, userID string) bool
+	onSynced        func(ctx context.Context, playlistID string)
+}
+
+// Actor is who asks for a change. Every download a playlist causes needs
+// CanDownload, whoever the playlist belongs to.
+type Actor struct {
+	UserID      string
+	CanDownload bool
+}
+
+// storedTrack is one entry of tracks_json.
+type storedTrack struct {
+	core.ExternalResult
+	// AddedBy is the user who added the song. It is empty when that isn't known:
+	// the song came with an import, dates from before this was kept, or the user
+	// was deleted.
+	AddedBy string `json:"addedBy,omitempty"`
+	// AddedAt is set only on songs somebody added here, never on imported ones.
+	AddedAt int64 `json:"addedAt,omitempty"`
+}
+
+func (t storedTrack) key() core.TrackKey {
+	return core.TrackKey{Source: t.Source, ExternalID: t.ExternalID}
+}
+
+func decodeTracks(row SyncedRow) ([]storedTrack, error) {
+	var tracks []storedTrack
+	if err := json.Unmarshal([]byte(row.TracksJSON), &tracks); err != nil {
+		return nil, fmt.Errorf("playlist %s: unreadable songs: %w", row.ID, err)
+	}
+	return tracks, nil
+}
+
+func encodeTracks(tracks []storedTrack) string {
+	if tracks == nil {
+		tracks = []storedTrack{}
+	}
+	b, _ := json.Marshal(tracks)
+	return string(b)
+}
+
+// maxSaveTries bounds the redo loop. Each round somebody's change gets in, so
+// only this many people saving at the same instant could use it up.
+const maxSaveTries = 100
+
+// ErrBusy means others kept changing the playlist first.
+var ErrBusy = errors.New("the playlist is being changed by others; try again")
+
+// editTracks applies change to the songs of an editable playlist without losing
+// anyone else's edit. change may run several times and reports whether there is
+// anything to save.
+func (s *Service) editTracks(ctx context.Context, id string, change func([]storedTrack) ([]storedTrack, bool)) error {
+	for range maxSaveTries {
+		row, err := s.store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if row.Mode != "once" {
+			return ErrNotEditable
+		}
+		tracks, err := decodeTracks(row)
+		if err != nil {
+			return err
+		}
+		tracks, changed := change(tracks)
+		if !changed {
+			return nil
+		}
+		ok, err := s.store.SaveTracks(ctx, id, row.Revision, encodeTracks(tracks), s.now())
+		if err != nil || ok {
+			return err
+		}
+	}
+	return ErrBusy
+}
+
+// refresh brings a playlist up to date with its source. The source decides
+// which of its own songs are in and in what order. Songs that people added here
+// are kept, after those, until someone removes them. A playlist that follows its
+// source (mode "synced") can't be added to, so it always becomes an exact copy.
+func (s *Service) refresh(ctx context.Context, id string, pl core.ExternalPlaylist) error {
+	for range maxSaveTries {
+		row, err := s.store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		have, err := decodeTracks(row)
+		if err != nil {
+			return err
+		}
+		ok, err := s.store.SaveFromSource(ctx, id, row.Revision, pl.Name, pl.CoverURL, encodeTracks(mergeSource(have, pl.Tracks)), s.now())
+		if err != nil || ok {
+			return err
+		}
+	}
+	return ErrBusy
+}
+
+func mergeSource(have []storedTrack, source []core.ExternalResult) []storedTrack {
+	added := map[core.TrackKey]storedTrack{}
+	for _, t := range have {
+		if t.AddedAt > 0 {
+			added[t.key()] = t
+		}
+	}
+	out := make([]storedTrack, 0, len(source)+len(added))
+	for _, tr := range source {
+		t := storedTrack{ExternalResult: tr}
+		// Still theirs if the source has it too, so it stays if the source drops it.
+		if mine, ok := added[t.key()]; ok {
+			t.AddedBy, t.AddedAt = mine.AddedBy, mine.AddedAt
+			delete(added, t.key())
+		}
+		out = append(out, t)
+	}
+	for _, t := range have {
+		if _, ok := added[t.key()]; ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// importFrom adds pl to the actor's playlists, or refreshes it when they
+// already have it. Someone else having it makes no difference.
+func (s *Service) importFrom(ctx context.Context, actor Actor, pl core.ExternalPlaylist, mode string) (string, error) {
+	// An import is a sync: the store stamps last_synced_at with the same time.
+	id, created, err := s.store.Create(ctx, core.SyncedPlaylist{
+		ID: s.newID(), Source: pl.Source, ExternalID: pl.ExternalID, Name: pl.Name, CoverURL: pl.CoverURL, Mode: mode,
+		PlaylistSharing: core.PlaylistSharing{OwnerID: actor.UserID},
+	}, encodeTracks(mergeSource(nil, pl.Tracks)), s.now())
+	if err != nil || created {
+		return id, err
+	}
+	return id, s.refresh(ctx, id, pl)
 }
 
 // NewService constructs a playlist-sync Service. resolve is an optional provider
@@ -145,7 +292,23 @@ func (s *Service) WithCanonicalMinter(m CanonicalMinter) *Service {
 	return s
 }
 
-func (s *Service) Import(ctx context.Context, rawURL string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
+// WithDownloadCheck sets how a scheduled sync finds out whether a playlist's
+// owner may still download. Without it, scheduled syncs download nothing.
+func (s *Service) WithDownloadCheck(may func(ctx context.Context, userID string) bool) *Service {
+	s.mayDownload = may
+	return s
+}
+
+// WithSyncedHook sets what to call after a scheduled sync has updated a
+// playlist. Nobody is waiting for the answer to one of those.
+func (s *Service) WithSyncedHook(fn func(ctx context.Context, playlistID string)) *Service {
+	s.onSynced = fn
+	return s
+}
+
+// Import adds a playlist that follows its source. Missing songs are downloaded
+// only if asked for and the actor may.
+func (s *Service) Import(ctx context.Context, actor Actor, rawURL string, downloadMissing bool) (core.SyncedPlaylistDetail, error) {
 	if s.src == nil {
 		return core.SyncedPlaylistDetail{}, ErrSpotifyNotConfigured
 	}
@@ -157,28 +320,16 @@ func (s *Service) Import(ctx context.Context, rawURL string, downloadMissing boo
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
-	tj, _ := json.Marshal(pl.Tracks)
-	now := s.now()
-	id, err := s.store.Upsert(ctx, core.SyncedPlaylist{
-		ID: s.newID(), Source: pl.Source, ExternalID: pl.ExternalID, Name: pl.Name, CoverURL: pl.CoverURL,
-	}, string(tj), now)
+	id, err := s.importFrom(ctx, actor, pl, "synced")
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
-	}
-	// Stamp last_synced_at on import. UpsertSyncedPlaylist only writes created_at, so
-	// without this a freshly-imported playlist has last_synced_at=0 and the UI reads
-	// "Never synced" until the first Sync. An import IS a sync (we just fetched the
-	// live tracklist), so record it as "synced just now". Mirrors the Sync path's
-	// UpdateTracks stamping; the tracklist/name/cover written here match the upsert.
-	if uErr := s.store.UpdateTracks(ctx, id, pl.Name, pl.CoverURL, string(tj), now); uErr != nil {
-		return core.SyncedPlaylistDetail{}, uErr
 	}
 	det, err := s.Detail(ctx, id)
 	if err != nil {
 		return det, err
 	}
 	if downloadMissing {
-		s.enqueueMissing(ctx, det)
+		s.enqueueMissing(ctx, actor, det)
 	}
 	return det, nil
 }
@@ -197,14 +348,20 @@ func (s *Service) Detail(ctx context.Context, id string) (core.SyncedPlaylistDet
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
-	var tracks []core.ExternalResult
-	_ = json.Unmarshal([]byte(row.TracksJSON), &tracks)
+	tracks, err := decodeTracks(row)
+	if err != nil {
+		return core.SyncedPlaylistDetail{}, err
+	}
 	det := core.SyncedPlaylistDetail{SyncedPlaylist: rowToSummary(row, len(tracks))}
 	det.TotalCount = len(tracks)
 	det.Tracks = []core.AlbumDetailTrack{} // never emit null; always an array
-	for i, tr := range tracks {
+	for i, st := range tracks {
+		tr := st.ExternalResult
 		dt := core.AlbumDetailTrack{Title: tr.Title, Artist: tr.Artist, Album: tr.Album, TrackNumber: i + 1, DurationMs: tr.DurationMs, CoverURL: tr.CoverURL,
-			ArtistExternalID: tr.ArtistExternalID, AlbumExternalID: tr.AlbumExternalID}
+			ArtistExternalID: tr.ArtistExternalID, AlbumExternalID: tr.AlbumExternalID, AddedAt: st.AddedAt}
+		if st.AddedBy != "" {
+			dt.AddedBy = &core.PersonRef{ID: st.AddedBy}
+		}
 		if tr.Source == "library" {
 			// Task 5: if this track has a stable CanonicalID AND a resolver is available,
 			// resolve via the binding cache (fast, cache-first, swap-safe) instead of the
@@ -284,7 +441,10 @@ func (s *Service) Detail(ctx context.Context, id string) (core.SyncedPlaylistDet
 	return det, nil
 }
 
-func (s *Service) Sync(ctx context.Context, id string) (core.SyncedPlaylistDetail, error) {
+// Sync fetches the playlist's source and brings it up to date; see refresh for
+// what happens to songs added here. Auto-download follows only if the actor may
+// download.
+func (s *Service) Sync(ctx context.Context, actor Actor, id string) (core.SyncedPlaylistDetail, error) {
 	if s.src == nil {
 		return core.SyncedPlaylistDetail{}, ErrSpotifyNotConfigured
 	}
@@ -297,8 +457,7 @@ func (s *Service) Sync(ctx context.Context, id string) (core.SyncedPlaylistDetai
 		// Keep the last-known tracklist; surface the error.
 		return core.SyncedPlaylistDetail{}, fmt.Errorf("sync %s: %w", id, err)
 	}
-	tj, _ := json.Marshal(pl.Tracks)
-	if err := s.store.UpdateTracks(ctx, id, pl.Name, pl.CoverURL, string(tj), s.now()); err != nil {
+	if err := s.refresh(ctx, id, pl); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	det, err := s.Detail(ctx, id)
@@ -306,29 +465,62 @@ func (s *Service) Sync(ctx context.Context, id string) (core.SyncedPlaylistDetai
 		return det, err
 	}
 	if row.AutoDownload {
-		s.enqueueMissing(ctx, det)
+		s.enqueueMissing(ctx, actor, det)
 	}
 	return det, nil
 }
 
-func (s *Service) enqueueMissing(ctx context.Context, det core.SyncedPlaylistDetail) {
+// syncDue is Sync on a schedule, on behalf of the playlist's owner. A playlist
+// without an owner dates from before accounts, when only the admin existed.
+func (s *Service) syncDue(ctx context.Context, row SyncedRow) error {
+	may := row.OwnerID == "" || (s.mayDownload != nil && s.mayDownload(ctx, row.OwnerID))
+	if _, err := s.Sync(ctx, Actor{UserID: row.OwnerID, CanDownload: may}, row.ID); err != nil {
+		return err
+	}
+	if s.onSynced != nil {
+		s.onSynced(ctx, row.ID)
+	}
+	return nil
+}
+
+// enqueue downloads one song for the actor, if they may.
+func (s *Service) enqueue(ctx context.Context, actor Actor, t core.ExternalTrackRef) (core.DownloadJob, bool) {
+	if !actor.CanDownload {
+		return core.DownloadJob{}, false
+	}
+	j, err := s.dl.Enqueue(ctx, core.DownloadRequest{
+		Source: t.Source, ExternalID: t.ExternalID, Artist: t.Artist,
+		Title: t.Title, Album: t.Album, ISRC: t.ISRC, DurationMs: t.DurationMs,
+		InitiatedBy: actor.UserID,
+	})
+	return j, err == nil
+}
+
+// enqueueMissing downloads the songs of det that the library doesn't have.
+func (s *Service) enqueueMissing(ctx context.Context, actor Actor, det core.SyncedPlaylistDetail) []core.DownloadJob {
+	jobs := []core.DownloadJob{}
 	for _, t := range det.Tracks {
 		if t.State == core.CoverageNone && t.ExternalRef != nil {
-			_, _ = s.dl.Enqueue(ctx, core.DownloadRequest{
-				Source: t.ExternalRef.Source, ExternalID: t.ExternalRef.ExternalID, Artist: t.ExternalRef.Artist,
-				Title: t.ExternalRef.Title, Album: t.ExternalRef.Album, ISRC: t.ExternalRef.ISRC, DurationMs: t.ExternalRef.DurationMs,
-			})
+			if j, ok := s.enqueue(ctx, actor, *t.ExternalRef); ok {
+				jobs = append(jobs, j)
+			}
 		}
 	}
+	return jobs
+}
+
+func refOf(tr core.ExternalResult) core.ExternalTrackRef {
+	return core.ExternalTrackRef{Source: tr.Source, ExternalID: tr.ExternalID, Title: tr.Title, Artist: tr.Artist, Album: tr.Album, ISRC: tr.ISRC, DurationMs: tr.DurationMs}
 }
 
 // ImportOnce imports a Spotify playlist as a one-time editable managed snapshot.
 // Unlike Import (which creates a synced mirror), this creates a mode='once' row:
 // not auto-synced, but editable (tracks can be added/removed via AddTrack/RemoveTrack).
-// All missing tracks are enqueued for download immediately.
+// All missing tracks are enqueued for download immediately if the actor may
+// download. Importing it again refreshes it and keeps songs added here.
 //
 // Returns ErrNotPlaylistURL when url is not a recognizable Spotify playlist URL.
-func (s *Service) ImportOnce(ctx context.Context, url string) (core.SyncedPlaylistDetail, error) {
+func (s *Service) ImportOnce(ctx context.Context, actor Actor, url string) (core.SyncedPlaylistDetail, error) {
 	if s.src == nil {
 		return core.SyncedPlaylistDetail{}, ErrSpotifyNotConfigured
 	}
@@ -340,33 +532,13 @@ func (s *Service) ImportOnce(ctx context.Context, url string) (core.SyncedPlayli
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
-	tj, _ := json.Marshal(pl.Tracks)
-	now := s.now()
-	newID := s.newID()
-	id, err := s.store.Upsert(ctx, core.SyncedPlaylist{
-		ID: newID, Source: pl.Source, ExternalID: pl.ExternalID, Name: pl.Name, CoverURL: pl.CoverURL,
-		Mode: "once",
-	}, string(tj), now)
+	id, err := s.importFrom(ctx, actor, pl, "once")
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
-	// Stamp last_synced_at = now (import IS a sync).
-	if uErr := s.store.UpdateTracks(ctx, id, pl.Name, pl.CoverURL, string(tj), now); uErr != nil {
-		return core.SyncedPlaylistDetail{}, uErr
-	}
-	// Enqueue all missing tracks for download.
 	for _, tr := range pl.Tracks {
-		res, _ := s.match.Match(ctx, tr)
-		if res.Status != core.MatchInLibrary {
-			_, _ = s.dl.Enqueue(ctx, core.DownloadRequest{
-				Source:     tr.Source,
-				ExternalID: tr.ExternalID,
-				Artist:     tr.Artist,
-				Title:      tr.Title,
-				Album:      tr.Album,
-				ISRC:       tr.ISRC,
-				DurationMs: tr.DurationMs,
-			})
+		if res, _ := s.match.Match(ctx, tr); res.Status != core.MatchInLibrary {
+			s.enqueue(ctx, actor, refOf(tr))
 		}
 	}
 	return s.Detail(ctx, id)
@@ -374,25 +546,52 @@ func (s *Service) ImportOnce(ctx context.Context, url string) (core.SyncedPlayli
 
 // CreateManaged creates a blank, locally-managed playlist (source="local",
 // mode="once", empty tracks). It does NOT touch Navidrome/Subsonic.
-func (s *Service) CreateManaged(ctx context.Context, name string) (core.SyncedPlaylistDetail, error) {
-	id := s.newID()
-	now := s.now()
-	storedID, err := s.store.Upsert(ctx, core.SyncedPlaylist{
-		ID:         id,
-		Source:     "local",
-		ExternalID: id, // UNIQUE(source,external_id) — reuse the generated id
-		Name:       name,
-		CoverURL:   "",
-		Mode:       "once",
-	}, "[]", now)
+func (s *Service) CreateManaged(ctx context.Context, actor Actor, name string) (core.SyncedPlaylistDetail, error) {
+	id, err := s.createLocal(ctx, actor, name, nil)
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
-	// Stamp last_synced_at so the UI doesn't show "Never synced" on a brand-new playlist.
-	if uErr := s.store.UpdateTracks(ctx, storedID, name, "", "[]", now); uErr != nil {
-		return core.SyncedPlaylistDetail{}, uErr
+	return s.Detail(ctx, id)
+}
+
+// Copy gives the actor their own editable playlist with the songs another one
+// has now. The two don't affect each other afterwards. Nothing is downloaded.
+func (s *Service) Copy(ctx context.Context, actor Actor, id string) (core.SyncedPlaylistDetail, error) {
+	row, err := s.store.Get(ctx, id)
+	if err != nil {
+		return core.SyncedPlaylistDetail{}, err
 	}
-	return s.Detail(ctx, storedID)
+	tracks, err := decodeTracks(row)
+	if err != nil {
+		return core.SyncedPlaylistDetail{}, err
+	}
+	for i := range tracks {
+		tracks[i].AddedBy, tracks[i].AddedAt = "", 0
+	}
+	newID, err := s.createLocal(ctx, actor, row.Name, tracks)
+	if err != nil {
+		return core.SyncedPlaylistDetail{}, err
+	}
+	// An uploaded cover belongs to the playlist it was uploaded to.
+	if strings.HasPrefix(row.CoverURL, "https://") {
+		if err := s.store.SetCover(ctx, newID, row.CoverURL); err != nil {
+			return core.SyncedPlaylistDetail{}, err
+		}
+	}
+	return s.Detail(ctx, newID)
+}
+
+func (s *Service) createLocal(ctx context.Context, actor Actor, name string, tracks []storedTrack) (string, error) {
+	id := s.newID()
+	id, _, err := s.store.Create(ctx, core.SyncedPlaylist{
+		ID:              id,
+		Source:          "local",
+		ExternalID:      id, // unique, so this never counts as an import they already have
+		Name:            name,
+		Mode:            "once",
+		PlaylistSharing: core.PlaylistSharing{OwnerID: actor.UserID},
+	}, encodeTracks(tracks), s.now())
+	return id, err
 }
 
 const migrationKey = "navidrome_playlists_migrated"
@@ -436,23 +635,8 @@ func (s *Service) MigrateLibraryPlaylists(ctx context.Context) error {
 				Type:       core.EntityTrack,
 			})
 		}
-		tj, _ := json.Marshal(tracks)
-		newID := s.newID()
-		now := s.now()
-		storedID, err := s.store.Upsert(ctx, core.SyncedPlaylist{
-			ID:         newID,
-			Source:     "local",
-			ExternalID: newID,
-			Name:       full.Name,
-			CoverURL:   "",
-			Mode:       "once",
-		}, string(tj), now)
-		if err != nil {
-			log.Printf("migrate library playlists: upsert %q: %v — skipping", full.Name, err)
-			continue
-		}
-		if uErr := s.store.UpdateTracks(ctx, storedID, full.Name, "", string(tj), now); uErr != nil {
-			log.Printf("migrate library playlists: UpdateTracks %q: %v — skipping", full.Name, uErr)
+		if _, err := s.createLocal(ctx, Actor{}, full.Name, mergeSource(nil, tracks)); err != nil {
+			log.Printf("migrate library playlists: create %q: %v — skipping", full.Name, err)
 			continue
 		}
 		migrated++
@@ -491,46 +675,28 @@ func (s *Service) UpdateSettings(ctx context.Context, id string, enabled bool, i
 }
 func (s *Service) Delete(ctx context.Context, id string) error { return s.store.Delete(ctx, id) }
 
-// DownloadMissing enqueues the missing tracks for a synced playlist; returns jobs.
-func (s *Service) DownloadMissing(ctx context.Context, id string) ([]core.DownloadJob, error) {
+// DownloadMissing enqueues the missing tracks for a synced playlist; returns
+// jobs. There are none if the actor may not download.
+func (s *Service) DownloadMissing(ctx context.Context, actor Actor, id string) ([]core.DownloadJob, error) {
 	det, err := s.Detail(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	jobs := []core.DownloadJob{}
-	for _, t := range det.Tracks {
-		if t.State == core.CoverageNone && t.ExternalRef != nil {
-			j, e := s.dl.Enqueue(ctx, core.DownloadRequest{
-				Source: t.ExternalRef.Source, ExternalID: t.ExternalRef.ExternalID, Artist: t.ExternalRef.Artist,
-				Title: t.ExternalRef.Title, Album: t.ExternalRef.Album, ISRC: t.ExternalRef.ISRC, DurationMs: t.ExternalRef.DurationMs,
-			})
-			if e == nil {
-				jobs = append(jobs, j)
-			}
-		}
-	}
-	return jobs, nil
+	return s.enqueueMissing(ctx, actor, det), nil
 }
 
 // AddTrack appends an entry to a mode='once' managed playlist's tracklist.
 // Returns ErrNotEditable if the playlist is mode='synced'.
 // Deduplicates by source+externalId (no-op if already present).
-// Enqueues a download if the entry is not already a library track or matched.
-func (s *Service) AddTrack(ctx context.Context, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
+// Enqueues a download if the entry is not already a library track or matched,
+// and the actor may download.
+func (s *Service) AddTrack(ctx context.Context, actor Actor, id string, entry core.ExternalResult) (core.SyncedPlaylistDetail, error) {
 	row, err := s.store.Get(ctx, id)
 	if err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	if row.Mode != "once" {
 		return core.SyncedPlaylistDetail{}, ErrNotEditable
-	}
-	var tracks []core.ExternalResult
-	_ = json.Unmarshal([]byte(row.TracksJSON), &tracks)
-	// Dedupe by source+externalId.
-	for _, t := range tracks {
-		if t.Source == entry.Source && t.ExternalID == entry.ExternalID {
-			return s.Detail(ctx, id)
-		}
 	}
 	// Task 5: for library-source tracks, mint a stable catalog entity id at persist
 	// time so Detail() can resolve via the binding cache instead of re-running the
@@ -554,24 +720,25 @@ func (s *Service) AddTrack(ctx context.Context, id string, entry core.ExternalRe
 			entry.CanonicalID = cid
 		}
 	}
-	tracks = append(tracks, entry)
-	tj, _ := json.Marshal(tracks)
-	if err := s.store.UpdateTracks(ctx, id, row.Name, row.CoverURL, string(tj), s.now()); err != nil {
+	add := storedTrack{ExternalResult: entry, AddedBy: actor.UserID, AddedAt: s.now()}
+	added := false
+	if err := s.editTracks(ctx, id, func(tracks []storedTrack) ([]storedTrack, bool) {
+		added = false
+		// Dedupe by source+externalId.
+		for _, t := range tracks {
+			if t.key() == add.key() {
+				return nil, false
+			}
+		}
+		added = true
+		return append(tracks, add), true
+	}); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	// Enqueue download if missing (not a library entry and not matched).
-	if entry.Source != "library" {
-		res, _ := s.match.Match(ctx, entry)
-		if res.Status != core.MatchInLibrary {
-			_, _ = s.dl.Enqueue(ctx, core.DownloadRequest{
-				Source:     entry.Source,
-				ExternalID: entry.ExternalID,
-				Artist:     entry.Artist,
-				Title:      entry.Title,
-				Album:      entry.Album,
-				ISRC:       entry.ISRC,
-				DurationMs: entry.DurationMs,
-			})
+	if added && entry.Source != "library" {
+		if res, _ := s.match.Match(ctx, entry); res.Status != core.MatchInLibrary {
+			s.enqueue(ctx, actor, refOf(entry))
 		}
 	}
 	return s.Detail(ctx, id)
@@ -580,23 +747,16 @@ func (s *Service) AddTrack(ctx context.Context, id string, entry core.ExternalRe
 // RemoveTrack removes an entry from a mode='once' managed playlist's tracklist.
 // Returns ErrNotEditable if the playlist is mode='synced'.
 func (s *Service) RemoveTrack(ctx context.Context, id, source, externalID string) (core.SyncedPlaylistDetail, error) {
-	row, err := s.store.Get(ctx, id)
-	if err != nil {
-		return core.SyncedPlaylistDetail{}, err
-	}
-	if row.Mode != "once" {
-		return core.SyncedPlaylistDetail{}, ErrNotEditable
-	}
-	var tracks []core.ExternalResult
-	_ = json.Unmarshal([]byte(row.TracksJSON), &tracks)
-	filtered := tracks[:0]
-	for _, t := range tracks {
-		if !(t.Source == source && t.ExternalID == externalID) {
-			filtered = append(filtered, t)
+	gone := core.TrackKey{Source: source, ExternalID: externalID}
+	if err := s.editTracks(ctx, id, func(tracks []storedTrack) ([]storedTrack, bool) {
+		kept := make([]storedTrack, 0, len(tracks))
+		for _, t := range tracks {
+			if t.key() != gone {
+				kept = append(kept, t)
+			}
 		}
-	}
-	tj, _ := json.Marshal(filtered)
-	if err := s.store.UpdateTracks(ctx, id, row.Name, row.CoverURL, string(tj), s.now()); err != nil {
+		return kept, len(kept) != len(tracks)
+	}); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	return s.Detail(ctx, id)
@@ -612,25 +772,21 @@ func (s *Service) SetCover(ctx context.Context, id, coverURL string) (core.Synce
 	if row.Mode != "once" {
 		return core.SyncedPlaylistDetail{}, ErrNotEditable
 	}
-	if err := s.store.UpdateTracks(ctx, id, row.Name, coverURL, row.TracksJSON, s.now()); err != nil {
+	if err := s.store.SetCover(ctx, id, coverURL); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	return s.Detail(ctx, id)
 }
 
 // Rename updates the name of a managed playlist.
-// Returns ErrNotFound (via store.Get) when the playlist does not exist.
+// Returns ErrNotFound when the playlist does not exist.
 // Returns a validation error when name is empty after trimming.
 func (s *Service) Rename(ctx context.Context, id, name string) (core.SyncedPlaylistDetail, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return core.SyncedPlaylistDetail{}, errors.New("name cannot be empty")
 	}
-	row, err := s.store.Get(ctx, id)
-	if err != nil {
-		return core.SyncedPlaylistDetail{}, err
-	}
-	if err := s.store.UpdateTracks(ctx, id, name, row.CoverURL, row.TracksJSON, s.now()); err != nil {
+	if err := s.store.SetName(ctx, id, name); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	return s.Detail(ctx, id)
@@ -638,45 +794,32 @@ func (s *Service) Rename(ctx context.Context, id, name string) (core.SyncedPlayl
 
 // ReorderTracks reorders a mode='once' playlist's tracklist to match order.
 // Entries in order that don't exist in the tracklist are ignored.
-// Entries in the tracklist not found in order are appended at the end in their original relative order.
+// Entries in the tracklist not found in order are appended at the end in their original relative order,
+// so a song someone else added in the meantime is never lost.
 // Returns ErrNotEditable when the playlist is mode='synced'.
 func (s *Service) ReorderTracks(ctx context.Context, id string, order []core.TrackKey) (core.SyncedPlaylistDetail, error) {
-	row, err := s.store.Get(ctx, id)
-	if err != nil {
-		return core.SyncedPlaylistDetail{}, err
-	}
-	if row.Mode != "once" {
-		return core.SyncedPlaylistDetail{}, ErrNotEditable
-	}
-	var tracks []core.ExternalResult
-	_ = json.Unmarshal([]byte(row.TracksJSON), &tracks)
-
-	// Build a lookup: (source, externalID) → track entry.
-	type key struct{ source, externalID string }
-	byKey := make(map[key]core.ExternalResult, len(tracks))
-	for _, t := range tracks {
-		byKey[key{t.Source, t.ExternalID}] = t
-	}
-
-	// Build the reordered list: first tracks that appear in order (in that order),
-	// then remaining tracks in their original relative order.
-	inOrder := make(map[key]bool, len(order))
-	reordered := make([]core.ExternalResult, 0, len(tracks))
-	for _, k := range order {
-		tk := key{k.Source, k.ExternalID}
-		if t, ok := byKey[tk]; ok {
-			reordered = append(reordered, t)
-			inOrder[tk] = true
+	if err := s.editTracks(ctx, id, func(tracks []storedTrack) ([]storedTrack, bool) {
+		// Place each asked-for entry once, even if a song is in the list twice.
+		waiting := make(map[core.TrackKey][]int, len(tracks))
+		for i, t := range tracks {
+			waiting[t.key()] = append(waiting[t.key()], i)
 		}
-	}
-	for _, t := range tracks {
-		if !inOrder[key{t.Source, t.ExternalID}] {
-			reordered = append(reordered, t)
+		placed := make([]bool, len(tracks))
+		out := make([]storedTrack, 0, len(tracks))
+		for _, k := range order {
+			if at := waiting[k]; len(at) > 0 {
+				out = append(out, tracks[at[0]])
+				placed[at[0]] = true
+				waiting[k] = at[1:]
+			}
 		}
-	}
-
-	tj, _ := json.Marshal(reordered)
-	if err := s.store.UpdateTracks(ctx, id, row.Name, row.CoverURL, string(tj), s.now()); err != nil {
+		for i, t := range tracks {
+			if !placed[i] {
+				out = append(out, t)
+			}
+		}
+		return out, true
+	}); err != nil {
 		return core.SyncedPlaylistDetail{}, err
 	}
 	return s.Detail(ctx, id)

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -214,22 +215,53 @@ func TestSyncedPlaylistRoundTrip(t *testing.T) {
 	st := openMigrated(t)
 	q := st.Q()
 	ctx := context.Background()
-	row, err := q.UpsertSyncedPlaylist(ctx, db.UpsertSyncedPlaylistParams{
-		ID: "sp1", Source: "spotify", ExternalID: "ext1", Name: "Chill",
-		CoverUrl: "http://img", TracksJson: `[]`, CreatedAt: 100,
-	})
-	if err != nil || row.Name != "Chill" {
-		t.Fatalf("upsert: %+v err=%v", row, err)
+	create := func(id, owner string) int64 {
+		t.Helper()
+		n, err := q.CreateSyncedPlaylist(ctx, db.CreateSyncedPlaylistParams{
+			ID: id, Source: "spotify", ExternalID: "ext1", Name: "Chill", CoverUrl: "http://img",
+			TracksJson: `[]`, Mode: "synced", CreatedAt: 100,
+			OwnerUserID: sql.NullString{String: owner, Valid: owner != ""},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
-	// Upsert again with same (source, external_id) updates, not duplicates.
-	if _, err := q.UpsertSyncedPlaylist(ctx, db.UpsertSyncedPlaylistParams{
-		ID: "sp1", Source: "spotify", ExternalID: "ext1", Name: "Renamed", TracksJson: `[]`, CreatedAt: 100,
-	}); err != nil {
+	if err := q.CreateRole(ctx, db.CreateRoleParams{ID: "r", Name: "R", Capabilities: `[]`}); err != nil {
 		t.Fatal(err)
 	}
-	all, _ := q.ListSyncedPlaylists(ctx)
-	if len(all) != 1 || all[0].Name != "Renamed" {
-		t.Fatalf("want 1 row 'Renamed', got %+v", all)
+	for _, id := range []string{"u1", "u2"} {
+		if err := q.CreateUser(ctx, db.CreateUserParams{ID: id, Username: id, PasswordHash: "h", RoleID: "r"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same external playlist: once per owner, once without one.
+	for i, c := range []struct {
+		owner string
+		want  int64
+	}{{"u1", 1}, {"u1", 0}, {"u2", 1}, {"", 1}, {"", 0}} {
+		if n := create(fmt.Sprintf("sp%d", i), c.owner); n != c.want {
+			t.Fatalf("create %d for %q changed %d rows, want %d", i, c.owner, n, c.want)
+		}
+	}
+	id, err := q.FindImportedPlaylist(ctx, db.FindImportedPlaylistParams{Source: "spotify", ExternalID: "ext1", OwnerUserID: sql.NullString{String: "u2", Valid: true}})
+	if err != nil || id != "sp2" {
+		t.Fatalf("find = %q, %v", id, err)
+	}
+	row, err := q.GetSyncedPlaylist(ctx, "sp0")
+	if err != nil || row.Name != "Chill" || row.LastSyncedAt != 100 || row.SharedEveryone != 0 || row.Revision != 0 {
+		t.Fatalf("row = %+v, %v", row, err)
+	}
+	// A save against an old revision doesn't land.
+	save := func(rev int64, tracks string) int64 {
+		n, err := q.SavePlaylistTracks(ctx, db.SavePlaylistTracksParams{TracksJson: tracks, LastSyncedAt: 200, ID: "sp0", Revision: rev})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if save(0, `[1]`) != 1 || save(0, `[2]`) != 0 || save(1, `[3]`) != 1 {
+		t.Fatal("revision check doesn't work")
 	}
 }
 

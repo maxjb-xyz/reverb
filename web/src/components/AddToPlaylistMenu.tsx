@@ -6,6 +6,7 @@ import { Icon } from './ui'
 import { createPlaylist } from '../lib/libraryApi'
 import { useSyncedPlaylists, addSyncedTrack } from '../lib/syncedPlaylistApi'
 import type { SyncedTrackEntry } from '../lib/syncedPlaylistApi'
+import { sharedBy } from '../lib/playlistSharing'
 import type { Track } from '../lib/types'
 
 interface AddToPlaylistMenuProps {
@@ -24,7 +25,9 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { data: playlists, isLoading } = useSyncedPlaylists()
+  const { data, isLoading } = useSyncedPlaylists()
+  // Leaves out what the user can only listen to, and synced playlists.
+  const playlists = data?.filter((pl) => pl.canEdit !== false)
 
   const [newName, setNewName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -200,6 +203,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
                     {pl.name}
                   </span>
                   <span className="block text-xs text-text-muted">
+                    {sharedBy(pl) && `By ${sharedBy(pl)} · `}
                     {pl.trackCount} {pl.trackCount === 1 ? 'track' : 'tracks'}
                   </span>
                 </span>
