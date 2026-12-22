@@ -180,6 +180,11 @@ describe('Artist page', () => {
     setAuth([])
   })
 
+  it('has a heart for the artist', () => {
+    wrapper(<Artist />)
+    expect(screen.getByRole('button', { name: 'Like Radiohead' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('renders loading skeleton while fetching', () => {
     vi.mocked(useArtistDetail).mockReturnValue({
       data: undefined,

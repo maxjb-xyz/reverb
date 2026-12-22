@@ -10,6 +10,8 @@ import { postBatchRequest } from '../lib/requestApi'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 import { Cover, Skeleton, EmptyState, MediaCard, ConfirmDialog } from '../components/ui'
+import { LikeButton } from '../components/LikeButton'
+import { pageLikeRef } from '../lib/likesApi'
 import { RadioButton } from '../components/radio/RadioButton'
 import { FansAlsoLike } from '../components/radio/FansAlsoLike'
 import { Chip } from '../components/ui/Chip'
@@ -313,33 +315,33 @@ export default function Artist() {
                 only Download (the auto_approve branch wins). The download path is
                 guarded by a confirm so a stray click can't enqueue a large batch
                 (spec §10). */}
-            {hasLibraryAlbums ||
-            (canAutoApprove && detail.resolved && allMissingTracks.length > 0) ||
-            (!canAutoApprove && canRequest && notOwnedRequestItems.length > 0) ? (
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" />}
-                {canAutoApprove && detail.resolved && allMissingTracks.length > 0 && (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    disabled={bulkSubmitting}
-                    onClick={() => setConfirmDownloadOpen(true)}
-                  >
-                    {bulkSubmitting ? 'Starting downloads…' : `Download all missing · ${allMissingTracks.length}`}
-                  </Button>
-                )}
-                {!canAutoApprove && canRequest && notOwnedRequestItems.length > 0 && (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    aria-label="Request all"
-                    onClick={() => setRequestAllOpen(true)}
-                  >
-                    Request all · {notOwnedRequestItems.length}
-                  </Button>
-                )}
-              </div>
-            ) : null}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <LikeButton
+                size="md"
+                item={pageLikeRef('artist', { source: detail.source, id: detail.id, libraryId: detail.libraryArtistId, name: detail.name, coverUrl: detail.coverUrl })}
+              />
+              {hasLibraryAlbums && <RadioButton seed={{ kind: 'artist', artist: detail.name }} label="Artist radio" />}
+              {canAutoApprove && detail.resolved && allMissingTracks.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  disabled={bulkSubmitting}
+                  onClick={() => setConfirmDownloadOpen(true)}
+                >
+                  {bulkSubmitting ? 'Starting downloads…' : `Download all missing · ${allMissingTracks.length}`}
+                </Button>
+              )}
+              {!canAutoApprove && canRequest && notOwnedRequestItems.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  aria-label="Request all"
+                  onClick={() => setRequestAllOpen(true)}
+                >
+                  Request all · {notOwnedRequestItems.length}
+                </Button>
+              )}
+            </div>
           </div>
         </header>
       </PageHero>

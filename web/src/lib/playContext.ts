@@ -51,6 +51,8 @@ export function contextFromPath(pathname: string): PlayContext {
       return { kind: 'playlist', id }
     case 'mix':
       return { kind: 'mix', id }
+    case 'liked':
+      return { kind: 'liked' }
     case 'discover':
       return { kind: 'discover' }
     case 'search':

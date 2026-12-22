@@ -11,6 +11,7 @@ import { reasonText } from '../lib/engineApi'
 import { KEEP_RULES, discoverTracks, downloadedThisWeek, refreshLabel, useDiscover, useRegenerateDiscover, type DiscoverItem } from '../lib/discoverApi'
 import { usePlayer } from '../lib/playerStore'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
+import { externalLikeRef } from '../lib/likesApi'
 import type { ExternalResult, Track } from '../lib/types'
 
 function externalTrack(r: ExternalResult): Track {
@@ -204,6 +205,7 @@ function DiscoverRow({ item, index, currentId, playing, onPlayOwned, onPlayLande
   return (
     <TrackRow
       track={externalTrack(r)}
+      likeRef={externalLikeRef(r)}
       index={index}
       coverSrc={r.coverUrl || undefined}
       rightWidth="8.5rem"

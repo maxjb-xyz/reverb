@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { trackLikeRef } from '../lib/likesApi'
+import type { LikeRef } from '../lib/likesApi'
+import { toggleLike, useLiked } from '../lib/likesStore'
 import type { Track } from '../lib/types'
 import { MenuItem } from './MenuItem'
 import { PortalMenu } from './PortalMenu'
@@ -14,10 +17,22 @@ interface TrackMenuProps {
   albumTo?: string
   /** False for a song that is not in the library yet and cannot play. */
   queueable?: boolean
+  /** What Like is about. Defaults to the library song. */
+  likeRef?: LikeRef
+}
+
+/** Its own component, so only an open menu asks whether the song is liked. */
+function LikeMenuItem({ item, onDone }: { item: LikeRef; onDone: () => void }) {
+  const liked = useLiked(item)
+  return (
+    <MenuItem icon={liked ? 'heart' : 'heart-outline'} onSelect={() => { onDone(); void toggleLike(item) }}>
+      {liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+    </MenuItem>
+  )
 }
 
 /** The "More" button of a track row and its menu. */
-export function TrackMenu({ track, onAddToPlaylist, artistTo, albumTo, queueable = true }: TrackMenuProps) {
+export function TrackMenu({ track, onAddToPlaylist, artistTo, albumTo, queueable = true, likeRef }: TrackMenuProps) {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -55,7 +70,7 @@ export function TrackMenu({ track, onAddToPlaylist, artistTo, albumTo, queueable
           <PortalMenu triggerRef={trigger} onClose={close} label={`Options for ${track.title}`} widthClass="w-52" keyboard>
             <div className="p-1">
               {queueable && <QueueMenuItems tracks={[track]} onDone={close} />}
-              {/* Like goes here, before the playlist row. */}
+              <LikeMenuItem item={likeRef ?? trackLikeRef(track)} onDone={close} />
               <MenuItem icon="plus" onSelect={pick(onAddToPlaylist)}>Add to playlist</MenuItem>
               {artistTo && <MenuItem icon="mic" onSelect={pick(() => navigate(artistTo))}>Go to artist</MenuItem>}
               {albumTo && <MenuItem icon="music" onSelect={pick(() => navigate(albumTo))}>Go to album</MenuItem>}

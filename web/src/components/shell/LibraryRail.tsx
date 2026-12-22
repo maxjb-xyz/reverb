@@ -5,6 +5,7 @@ import { IconButton, Chip, Cover, Skeleton, EmptyState, Equalizer, Icon } from '
 import { useArtists, useAlbums, coverUrl, createPlaylist } from '../../lib/libraryApi'
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
 import { usePlayer } from '../../lib/playerStore'
+import { LikedSongsEntry } from '../LikedSongsEntry'
 import { ImportPlaylistDialog } from '../ImportPlaylistDialog'
 import type { Album, Artist, SyncedPlaylist } from '../../lib/types'
 
@@ -89,6 +90,11 @@ export function LibraryRail() {
         <Chip selected={filter === 'artists'} onClick={() => setFilter('artists')}>
           Artists
         </Chip>
+      </div>
+
+      {/* Pinned above every list */}
+      <div className="px-2">
+        <LikedSongsEntry />
       </div>
 
       {/* List */}

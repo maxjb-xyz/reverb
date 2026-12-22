@@ -16,6 +16,8 @@ import type { AlbumDetailTrack, ExternalResult, ExternalTrackRef, Track } from '
 import { usePlayer } from '../lib/playerStore'
 import { useAuthStore } from '../lib/authStore'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Icon } from '../components/ui'
+import { LikeButton } from '../components/LikeButton'
+import { externalLikeRef, pageLikeRef } from '../lib/likesApi'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { PageHero, StickyHeroBar } from '../components/ui/PageHero'
@@ -259,6 +261,10 @@ export default function Album() {
                 }}
                 disabled={ownedTracks.length === 0}
               />
+              <LikeButton
+                size="md"
+                item={pageLikeRef('album', { source: album.source, id: album.id, libraryId: album.libraryAlbumId, name: album.name, artist: album.artist, coverUrl: album.coverUrl })}
+              />
               <QueueMenu name={album.name} tracks={ownedTracks} />
               {/* Acquisition action — ONE capability-gated, mutually-exclusive
                   button. auto_approve → "Download missing" (direct); else request
@@ -411,6 +417,7 @@ export default function Album() {
             <TrackRow
               key={t.libraryTrack?.id ?? t.externalRef?.externalId ?? i}
               track={displayTrack}
+              likeRef={t.externalRef ? externalLikeRef(refToExternalResult(t.externalRef, album.name, album.artist)) : undefined}
               index={i}
               onPlay={() => {}}
               coverSrc={t.coverUrl ?? album.coverUrl}

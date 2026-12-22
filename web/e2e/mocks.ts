@@ -241,6 +241,14 @@ export async function installApiMocks(
     }),
   )
 
+  // Likes: nothing liked. Every heart asks the lookup; the rail asks for a count.
+  await page.route('**/api/v1/likes**', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], nextCursor: '', total: 0 }) }),
+  )
+  await page.route('**/api/v1/likes/lookup', (route: Route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ liked: {} }) }),
+  )
+
   // Default listening-history/stats endpoints (SP3-3a). The playTracker POSTs
   // /plays from the AppShell on every page, Home fetches /stats/recent for its
   // "Jump back in" carousel, and the Artist page fetches /stats/entity — so these

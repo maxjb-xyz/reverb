@@ -122,6 +122,13 @@ describe('Library page', () => {
     expect(screen.getByRole('heading', { name: /your library/i })).toBeInTheDocument()
   })
 
+  it('pins Liked Songs at the top', () => {
+    render(wrap(<Library />))
+    const pin = screen.getByRole('button', { name: 'Liked Songs' })
+    const chip = screen.getByRole('button', { name: /^albums$/i })
+    expect(pin.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('renders Albums, Artists, Playlists filter chips', () => {
     render(wrap(<Library />))
     expect(screen.getByRole('button', { name: /^albums$/i })).toBeInTheDocument()

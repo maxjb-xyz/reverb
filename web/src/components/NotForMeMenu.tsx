@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { hideArtist, hideTrack } from '../lib/tasteApi'
+import { trackLikeRef } from '../lib/likesApi'
+import { markUnliked } from '../lib/likesStore'
 import { useToastStore } from '../lib/toastStore'
 import { usePlayer } from '../lib/playerStore'
 import type { Track } from '../lib/types'
@@ -52,10 +54,12 @@ export function NotForMeMenu({ track, size = 'sm', className }: Props) {
     try {
       if (kind === 'track') {
         await hideTrack(track)
+        markUnliked(trackLikeRef(track)) // the server drops the like too
         push(`Got it. "${track.title}" won't come up in radio or mixes.`, 'success')
         next()
       } else {
         await hideArtist(track)
+        if (track.artistId) markUnliked({ kind: 'artist', libraryId: track.artistId, title: track.artist })
         push(`Got it. Less ${track.artist} from now on.`, 'success')
       }
     } catch {
