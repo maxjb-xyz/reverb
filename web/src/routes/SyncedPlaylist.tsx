@@ -20,6 +20,7 @@ import { DownloadAction } from '../components/download/DownloadAction'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Toggle, Select, Icon, ConfirmDialog } from '../components/ui'
 import { PortalMenu } from '../components/PortalMenu'
 import { MenuItem } from '../components/MenuItem'
+import { MoveHandle } from '../components/playlist/MoveHandle'
 import { SharePlaylistDialog } from '../components/playlist/SharePlaylistDialog'
 import { QueueMenuItems } from '../components/QueueMenu'
 import type { ExternalResult, ExternalTrackRef, AlbumDetailTrack, Track } from '../lib/types'
@@ -385,8 +386,21 @@ export default function SyncedPlaylist() {
   async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault()
     dragSourceIdx.current = null
-    if (!trackOrder || !detail) return
-    const orderedTracks = trackOrder.map((i) => tracks[i])
+    if (trackOrder) await saveOrder(trackOrder)
+  }
+
+  /** Moves the song at a position in the shown order one place up or down. */
+  function moveTrack(idx: number, by: 1 | -1) {
+    if (!detail) return
+    const next = [...(trackOrder ?? tracks.map((_, i) => i))]
+    const [moved] = next.splice(idx, 1)
+    next.splice(idx + by, 0, moved)
+    setReordered({ list: detail.tracks, order: next })
+    void saveOrder(next)
+  }
+
+  async function saveOrder(positions: number[]) {
+    const orderedTracks = positions.map((i) => tracks[i])
     const order = buildTrackOrderPayload(orderedTracks)
     try {
       await reorderSyncedTracks(id, order)
@@ -652,12 +666,11 @@ export default function SyncedPlaylist() {
 
           const dragHandle = isDraggable
             ? (
-              <div
-                aria-label="Drag to reorder"
-                className="opacity-0 group-hover:opacity-100 flex items-center px-1 text-text-muted cursor-grab active:cursor-grabbing focus-visible:opacity-100 transition-opacity"
-              >
-                <Icon name="grip" className="text-base" />
-              </div>
+              <MoveHandle
+                title={t.title}
+                onUp={displayIdx > 0 ? () => moveTrack(displayIdx, -1) : undefined}
+                onDown={displayIdx < tracks.length - 1 ? () => moveTrack(displayIdx, 1) : undefined}
+              />
             )
             : undefined
 

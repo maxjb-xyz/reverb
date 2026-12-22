@@ -1014,6 +1014,28 @@ describe('SyncedPlaylist page', () => {
       ])
     })
 
+    it('moves a song up and down from the menu of its grip', async () => {
+      await renderOnce()
+      const order = () => mockReorderSyncedTracks.mock.lastCall?.[1].map((t: { externalId: string }) => t.externalId)
+      const openMenu = (title: string) => {
+        const grip = screen.getByRole('button', { name: `Move ${title}, or drag to reorder` })
+        fireEvent.keyDown(grip, { key: 'Enter' })
+        return grip
+      }
+
+      openMenu('Missing Track')
+      expect(screen.getByRole('menuitem', { name: 'Move down' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' })) })
+      expect(order()).toEqual(['e1', 'e3', 'e2'])
+
+      // A second move goes on from the order on screen, and focus stays on the grip.
+      const grip = openMenu('Owned One')
+      expect(screen.getByRole('menuitem', { name: 'Move up' })).toBeDisabled()
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' })) })
+      expect(order()).toEqual(['e3', 'e1', 'e2'])
+      expect(grip).toHaveFocus()
+    })
+
     it('mode=once: failed reorder refetches server state', async () => {
       mockReorderSyncedTracks.mockRejectedValue(new Error('Server error'))
       await renderOnce()
