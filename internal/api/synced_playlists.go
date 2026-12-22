@@ -161,6 +161,7 @@ func (s *Server) handleImportPlaylistOnce(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.stampPlaylistOwner(r, det.ID)
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -197,6 +198,7 @@ func (s *Server) handleImportSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.stampPlaylistOwner(r, det.ID)
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -251,6 +253,7 @@ func (s *Server) handleSyncedPlaylistDetail(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -273,6 +276,7 @@ func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -408,6 +412,7 @@ func (s *Server) handleAddSyncedTrack(w http.ResponseWriter, r *http.Request) {
 	if cu, ok := currentUser(r); ok {
 		s.recordTasteSignal(r.Context(), cu.ID, taste.SignalPlaylistAdd, tasteRefFor(body.Source, body.ExternalID, body.Title, body.Artist, body.Album, body.ISRC, body.DurationMs))
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -433,6 +438,7 @@ func (s *Server) handleRemoveSyncedTrack(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -560,6 +566,7 @@ func (s *Server) handleUploadPlaylistCover(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -635,6 +642,7 @@ func (s *Server) handleReorderSyncedTracks(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }
 
@@ -674,5 +682,6 @@ func (s *Server) handleRenameSyncedPlaylist(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	s.fillReplayGain(r.Context(), detailTracks(det.Tracks))
 	writeJSON(w, http.StatusOK, det)
 }

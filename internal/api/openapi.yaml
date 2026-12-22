@@ -112,9 +112,49 @@ paths:
       responses: { "200": { description: "{ pending: bool }" } }
   /library/search:
     get:
-      summary: Fast REST search of the local library (tracks/albums/artists)
-      parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
-      responses: { "200": { description: SearchResults } }
+      summary: >
+        Search the local library (tracks, albums, artists), best match first.
+        Words may be unfinished, accents and case don't matter, and small typos
+        are forgiven. Answered from the server's library index; from the library
+        itself while the index is being built, right after a download, or when
+        the index finds nothing.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: type, in: query, required: false, description: Only this kind of result., schema: { type: string, enum: [track, album, artist] } }
+        - { name: limit, in: query, required: false, description: Results per kind., schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, required: false, description: Results to skip per kind., schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: The matches; each list may be empty
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResults" }
+        "401": { description: unauthorized }
+        "502": { description: the library did not answer, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: no library configured, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /library/changes:
+    get:
+      summary: >
+        What changed in the library since a cursor, for clients that keep a copy.
+        Leave since out to start a full sync. Apply each page (store tracks by
+        id, remove deleted ids), then ask again with its cursor; repeat at once
+        while hasMore is true, later otherwise.
+      parameters:
+        - { name: since, in: query, required: false, description: The cursor of the previous page. Opaque., schema: { type: string } }
+        - { name: limit, in: query, required: false, description: Most tracks and deletions together on one page., schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        "200":
+          description: One page, oldest change first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryChanges" }
+        "400": { description: not a cursor from this API, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503":
+          description: The library has not been indexed completely yet; try again later
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /library/artists:
     get:
       summary: List library artists
@@ -874,6 +914,90 @@ paths:
       responses: { "200": { description: audio bytes }, "404": { description: clip not found } }
 components:
   schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+      required: [error]
+    ReplayGain:
+      type: object
+      description: Loudness data from the file's tags. Values the file lacks are left out.
+      properties:
+        trackGain: { type: number, description: dB }
+        trackPeak: { type: number, description: "linear, 1.0 is full scale" }
+        albumGain: { type: number, description: dB }
+        albumPeak: { type: number, description: "linear, 1.0 is full scale" }
+    Track:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        albumId: { type: string }
+        album: { type: string }
+        artistId: { type: string }
+        artist: { type: string }
+        coverArtId: { type: string }
+        trackNumber: { type: integer }
+        discNumber: { type: integer }
+        durationMs: { type: integer }
+        bitRate: { type: integer, description: kbit/s }
+        suffix: { type: string, description: "file format, e.g. flac" }
+        contentType: { type: string }
+        isrc: { type: string }
+        replayGain: { $ref: "#/components/schemas/ReplayGain" }
+      required: [id, title, albumId, album, artistId, artist, coverArtId, trackNumber, discNumber, durationMs, bitRate, suffix, contentType]
+    SyncTrack:
+      allOf:
+        - { $ref: "#/components/schemas/Track" }
+        - type: object
+          properties:
+            albumArtist: { type: string }
+            albumArtistId: { type: string }
+            year: { type: integer, description: 0 when unknown }
+            genres: { type: array, items: { type: string } }
+            addedAt: { type: integer, description: "unix seconds, 0 when unknown" }
+          required: [year, genres, addedAt]
+    LibraryChanges:
+      type: object
+      properties:
+        tracks: { type: array, description: Tracks added or changed, items: { $ref: "#/components/schemas/SyncTrack" } }
+        deleted: { type: array, description: Ids of tracks that left the library, items: { type: string } }
+        cursor: { type: string, description: Pass as since next time }
+        hasMore: { type: boolean }
+        reset:
+          type: boolean
+          description: >
+            True when the cursor could not be continued (it is too old, or the
+            server now uses another library). Drop the local copy first; this
+            page is the first page of a new full sync.
+      required: [tracks, deleted, cursor, hasMore, reset]
+    SearchResults:
+      type: object
+      properties:
+        tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        albums:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              artistId: { type: string }
+              artist: { type: string }
+              coverArtId: { type: string }
+              year: { type: integer }
+              songCount: { type: integer }
+              durationMs: { type: integer }
+        artists:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              coverArtId: { type: string }
+              albumCount: { type: integer }
+      required: [tracks, albums, artists]
     DJTrack:
       type: object
       properties:
