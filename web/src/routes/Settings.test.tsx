@@ -78,6 +78,7 @@ const mockUpdateAdapter = vi.fn(() => Promise.resolve({ data: {}, pendingRestart
 const mockUseAdapters = vi.fn(() => ({ data: [] as AdapterInstance[] }))
 
 vi.mock('../lib/settingsApi', () => ({
+  useAppearance: vi.fn(() => ({ data: { accentColor: '#F0354B', dynamicBackground: true } })),
   useSettings: vi.fn(() => ({
     data: { accentColor: '#F0354B', dynamicBackground: true, libraryBackendMode: 'built-in' },
   })),

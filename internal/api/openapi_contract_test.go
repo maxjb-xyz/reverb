@@ -107,6 +107,7 @@ var specCalls = []specCall{
 
 	// Settings and adapters.
 	{op: "getSettings", path: "/settings"},
+	{op: "getAppearance", path: "/settings/appearance", as: "bob"},
 	{op: "updateSettings", path: "/settings", body: `{"accentColor":"#ff8800","dynamicBackground":true,"maxPendingRequestsPerUser":5}`},
 	{op: "listAdapterTypes", path: "/adapters/available"},
 	{op: "createAdapter", path: "/adapters", want: 201, body: `{"type":"search","name":"fake","enabled":true,"priority":1,"config":{"url":"http://x","token":"t"}}`, keep: "adapter=data.id"},

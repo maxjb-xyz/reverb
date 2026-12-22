@@ -1,9 +1,15 @@
+import { useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 
-export interface AppSettings {
+/** How the app looks. Every signed-in user may read it. */
+export interface Appearance {
   accentColor: string
   dynamicBackground: boolean
+}
+
+/** Everything, for people who manage the server. */
+export interface AppSettings extends Appearance {
   libraryBackendMode: string // 'built-in' | 'external'
   maxPendingRequestsPerUser: number // 0 = unlimited
 }
@@ -29,11 +35,27 @@ export function applyAccent(hex: string): void {
   document.documentElement.style.setProperty('--color-accent', hexToRgbChannels(hex))
 }
 
+export function getAppearance(): Promise<Appearance> {
+  return api.get<Appearance>('/settings/appearance')
+}
 export function getSettings(): Promise<AppSettings> {
   return api.get<AppSettings>('/settings')
 }
 export function putSettings(b: Partial<AppSettings>): Promise<AppSettings> {
   return api.put<AppSettings>('/settings', b)
+}
+
+// Under 'settings', so saving the settings refreshes it too.
+export function useAppearance() {
+  return useQuery({ queryKey: ['settings', 'appearance'], queryFn: getAppearance })
+}
+
+/** Shows the server's accent colour once someone is signed in. */
+export function useServerAccent() {
+  const accent = useAppearance().data?.accentColor
+  useEffect(() => {
+    if (accent) applyAccent(accent)
+  }, [accent])
 }
 
 export function useSettings() {

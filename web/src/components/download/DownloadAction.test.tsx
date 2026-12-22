@@ -95,7 +95,7 @@ vi.mock('../../lib/downloadApi', () => ({
 }))
 
 vi.mock('../../lib/settingsApi', () => ({
-  useSettings: () => ({ data: { accentColor: '#F0354B', dynamicBackground: true } }),
+  useAppearance: () => ({ data: { accentColor: '#F0354B', dynamicBackground: true } }),
 }))
 
 // Mock adaptersApi — controlled per test via useAdaptersMock

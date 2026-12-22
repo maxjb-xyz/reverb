@@ -4,16 +4,16 @@ import { useAlbumPalette } from './useAlbumPalette'
 import { __setComputeFnForTests, __resetForTests } from './paletteService'
 import type { RGB } from './palette'
 
-// Mock useSettings so the gate is controllable.
+// Mock useAppearance so the gate is controllable.
 vi.mock('./settingsApi', () => ({
-  useSettings: vi.fn(),
+  useAppearance: vi.fn(),
 }))
-import { useSettings } from './settingsApi'
+import { useAppearance } from './settingsApi'
 
 function setSettings(dynamicBackground: boolean | undefined) {
-  vi.mocked(useSettings).mockReturnValue({
+  vi.mocked(useAppearance).mockReturnValue({
     data: dynamicBackground === undefined ? undefined : { accentColor: '#F0354B', dynamicBackground },
-  } as ReturnType<typeof useSettings>)
+  } as ReturnType<typeof useAppearance>)
 }
 
 describe('useAlbumPalette', () => {

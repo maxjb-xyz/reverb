@@ -3352,6 +3352,17 @@ paths:
         "503":
           description: The settings store is unavailable
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
+  /settings/appearance:
+    get:
+      tags: [settings]
+      summary: Get how this server's app looks
+      operationId: getAppearance
+      description: The part of the settings that every signed-in user may read. A manager changes it with PUT /settings.
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Appearance" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /admin/integrations/lastfm:
     get:
       tags: [settings]
@@ -4170,6 +4181,12 @@ components:
           description: Empty when not chosen yet. Used the next time the server starts or an adapter changes.
         maxPendingRequestsPerUser: { type: integer, minimum: 0, description: "0 means no limit." }
       required: [accentColor, dynamicBackground, libraryBackendMode, maxPendingRequestsPerUser]
+    Appearance:
+      type: object
+      properties:
+        accentColor: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        dynamicBackground: { type: boolean, description: Tint the background with the colour of the album that plays }
+      required: [accentColor, dynamicBackground]
     SettingsUpdate:
       type: object
       description: Only the fields sent are changed.

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { hexToRgbChannels, applyAccent, getSettings } from './settingsApi'
+import { renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { hexToRgbChannels, applyAccent, getSettings, useServerAccent } from './settingsApi'
 
 describe('hexToRgbChannels', () => {
   it('converts #F0354B to space-separated RGB channels', () => {
@@ -34,5 +36,24 @@ describe('getSettings', () => {
     const s = await getSettings()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/settings', expect.objectContaining({ method: 'GET' }))
     expect(s.accentColor).toBe('#F0354B')
+  })
+})
+
+describe('useServerAccent', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('takes the accent from the route every user may read', async () => {
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        url === '/api/v1/settings/appearance'
+          ? { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ accentColor: '#0000FF', dynamicBackground: true })) }
+          : { ok: false, status: 403, text: () => Promise.resolve('{"error":"forbidden"}') },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderHook(() => useServerAccent(), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--color-accent')).toBe('0 0 255'))
   })
 })

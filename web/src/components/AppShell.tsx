@@ -32,6 +32,7 @@ import { startMediaSession } from '../lib/mediaSession'
 import { queueListen, queuePlay, queuePlayProgress, startOutbox } from '../lib/playOutbox'
 import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
+import { useServerAccent } from '../lib/settingsApi'
 
 function RouteLoading() {
   return (
@@ -57,6 +58,7 @@ export function AppShell() {
   // One app-wide realtime WS (distinct from the SSE search stream): drives the
   // download store, TanStack invalidation, and play-when-ready auto-play.
   useRealtime()
+  useServerAccent()
 
   // One app-wide play tracker: scores qualified plays off the audio engine and
   // puts them, and later their final listened time, in the outbox. The outbox

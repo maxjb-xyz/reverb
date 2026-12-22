@@ -62,7 +62,7 @@ func newLifecycleEnv(t *testing.T, recheck time.Duration) *lifecycleEnv {
 	}), nil, nil)
 	t.Cleanup(e.hub.Wait)
 	e.srv = NewServer(Deps{
-		Auth: e.auth, Events: e.bus, Playback: e.hub,
+		Auth: e.auth, Events: e.bus, Playback: e.hub, Adapters: st.Q(),
 		Search: registry.NewRegistry("search"), Downloader: registry.NewRegistry("downloader"),
 	})
 	e.srv.wsRecheckEvery = recheck
@@ -290,4 +290,25 @@ func TestSocketSaysWhenARequestIsCanceled(t *testing.T) {
 		}
 		return f.Type == request.TopicCanceled
 	})
+}
+
+// Everybody sees the look of the server, and nothing else of its settings.
+func TestAppearanceIsForEverySignedInUser(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	if rec := send(e.srv, http.MethodPut, "/api/v1/settings", `{"accentColor":"#00ff88","dynamicBackground":false}`, withBearer(e.admin)); rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	rec := send(e.srv, http.MethodGet, "/api/v1/settings/appearance", "", withBearer(e.token))
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != 200 || got != `{"accentColor":"#00ff88","dynamicBackground":false}` {
+		t.Errorf("appearance = %d %s", rec.Code, got)
+	}
+	if rec := send(e.srv, http.MethodGet, "/api/v1/settings/appearance", "", nil); rec.Code != 401 {
+		t.Errorf("signed out = %d, want 401", rec.Code)
+	}
+	if rec := send(e.srv, http.MethodGet, "/api/v1/settings", "", withBearer(e.token)); rec.Code != 403 {
+		t.Errorf("all settings = %d, want 403", rec.Code)
+	}
+	if rec := send(e.srv, http.MethodPut, "/api/v1/settings", `{"accentColor":"#000000"}`, withBearer(e.token)); rec.Code != 403 {
+		t.Errorf("write = %d, want 403", rec.Code)
+	}
 }
