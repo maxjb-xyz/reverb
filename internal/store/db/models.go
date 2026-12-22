@@ -166,31 +166,93 @@ type Invite struct {
 	CreatedAt int64          `json:"created_at"`
 }
 
-type LibraryTrack struct {
+type LibraryAlbum struct {
+	DocID      int64  `json:"doc_id"`
+	AlbumID    string `json:"album_id"`
+	Name       string `json:"name"`
+	Artist     string `json:"artist"`
+	ArtistID   string `json:"artist_id"`
+	CoverArtID string `json:"cover_art_id"`
+	Year       int64  `json:"year"`
+	SongCount  int64  `json:"song_count"`
+	DurationMs int64  `json:"duration_ms"`
+	SearchKey  string `json:"search_key"`
+}
+
+type LibraryAlbumsFt struct {
+	Name   string `json:"name"`
+	Artist string `json:"artist"`
+}
+
+type LibraryArtist struct {
+	DocID      int64  `json:"doc_id"`
+	ArtistID   string `json:"artist_id"`
+	Name       string `json:"name"`
+	CoverArtID string `json:"cover_art_id"`
+	AlbumCount int64  `json:"album_count"`
+	SearchKey  string `json:"search_key"`
+}
+
+type LibraryArtistsFt struct {
+	Name string `json:"name"`
+}
+
+type LibraryIndexState struct {
+	ID         int64  `json:"id"`
+	Backend    string `json:"backend"`
+	Generation string `json:"generation"`
+	Seq        int64  `json:"seq"`
+	PrunedSeq  int64  `json:"pruned_seq"`
+	Complete   int64  `json:"complete"`
+	DocVersion int64  `json:"doc_version"`
+}
+
+type LibraryTombstone struct {
 	LibraryTrackID string `json:"library_track_id"`
-	Title          string `json:"title"`
-	Artist         string `json:"artist"`
-	ArtistKey      string `json:"artist_key"`
-	ArtistID       string `json:"artist_id"`
-	Album          string `json:"album"`
-	AlbumID        string `json:"album_id"`
-	CoverArtID     string `json:"cover_art_id"`
-	TrackNumber    int64  `json:"track_number"`
-	DiscNumber     int64  `json:"disc_number"`
-	DurationMs     int64  `json:"duration_ms"`
-	BitRate        int64  `json:"bit_rate"`
-	Suffix         string `json:"suffix"`
-	ContentType    string `json:"content_type"`
-	Isrc           string `json:"isrc"`
-	Year           int64  `json:"year"`
-	Genres         string `json:"genres"`
-	AddedAt        int64  `json:"added_at"`
-	Epoch          int64  `json:"epoch"`
+	Seq            int64  `json:"seq"`
+	DeletedAt      int64  `json:"deleted_at"`
+}
+
+type LibraryTrack struct {
+	LibraryTrackID string          `json:"library_track_id"`
+	Title          string          `json:"title"`
+	Artist         string          `json:"artist"`
+	ArtistKey      string          `json:"artist_key"`
+	ArtistID       string          `json:"artist_id"`
+	Album          string          `json:"album"`
+	AlbumID        string          `json:"album_id"`
+	CoverArtID     string          `json:"cover_art_id"`
+	TrackNumber    int64           `json:"track_number"`
+	DiscNumber     int64           `json:"disc_number"`
+	DurationMs     int64           `json:"duration_ms"`
+	BitRate        int64           `json:"bit_rate"`
+	Suffix         string          `json:"suffix"`
+	ContentType    string          `json:"content_type"`
+	Isrc           string          `json:"isrc"`
+	Year           int64           `json:"year"`
+	Genres         string          `json:"genres"`
+	AddedAt        int64           `json:"added_at"`
+	Epoch          int64           `json:"epoch"`
+	AlbumArtist    string          `json:"album_artist"`
+	AlbumArtistID  string          `json:"album_artist_id"`
+	TrackGain      sql.NullFloat64 `json:"track_gain"`
+	TrackPeak      sql.NullFloat64 `json:"track_peak"`
+	AlbumGain      sql.NullFloat64 `json:"album_gain"`
+	AlbumPeak      sql.NullFloat64 `json:"album_peak"`
+	SearchKey      string          `json:"search_key"`
+	DocID          int64           `json:"doc_id"`
+	ChangedSeq     int64           `json:"changed_seq"`
 }
 
 type LibraryTrackGenre struct {
 	LibraryTrackID string `json:"library_track_id"`
 	GenreKey       string `json:"genre_key"`
+}
+
+type LibraryTracksFt struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+	Album  string `json:"album"`
 }
 
 type ListenEvent struct {

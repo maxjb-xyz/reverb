@@ -3,6 +3,7 @@ package libindex
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,11 +17,34 @@ import (
 
 type fakeLib struct {
 	library.LibraryAdapter
+	mu      sync.Mutex
 	batches [][]library.IndexedTrack
 	err     error
+	walks   int
+	onWalk  func(walk int) // called before each walk, counted from 1
+
+	artists   []core.Artist
+	artistErr error
+	scan      core.ScanStatus
+}
+
+func (f *fakeLib) GetArtistsBrowse(context.Context) ([]core.Artist, error) {
+	return f.artists, f.artistErr
+}
+
+func (f *fakeLib) ScanStatus(context.Context) (core.ScanStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.scan, nil
 }
 
 func (f *fakeLib) WalkTracks(_ context.Context, fn func([]library.IndexedTrack) error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.walks++
+	if f.onWalk != nil {
+		f.onWalk(f.walks)
+	}
 	for _, b := range f.batches {
 		if err := fn(b); err != nil {
 			return err

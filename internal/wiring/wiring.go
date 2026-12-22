@@ -289,12 +289,15 @@ func buildDefaultSpotdl(reg *registry.Registry, dir string, getenv func(string) 
 // adapter_instance rows. Any field may be nil when nothing is configured. The
 // Manager is constructed but NOT started — the caller controls its lifecycle.
 type ServiceBundle struct {
-	Library    library.LibraryAdapter // may be nil
-	Aggregator *search.Aggregator     // may be nil
-	Coverage   *coverage.Service      // may be nil (needs a library + a DiscoSource)
-	Manager    *download.Manager      // may be nil; NOT started yet
-	Sync       *playlistsync.Service  // may be nil (needs a library, a Manager + a PlaylistProvider)
-	Supervisor *embedded.Supervisor   // bundled Navidrome supervisor; nil in external mode wiring helpers
+	// LibraryIdentity names the active library backend. Track ids from one
+	// identity mean nothing in another.
+	LibraryIdentity string
+	Library         library.LibraryAdapter // may be nil
+	Aggregator      *search.Aggregator     // may be nil
+	Coverage        *coverage.Service      // may be nil (needs a library + a DiscoSource)
+	Manager         *download.Manager      // may be nil; NOT started yet
+	Sync            *playlistsync.Service  // may be nil (needs a library, a Manager + a PlaylistProvider)
+	Supervisor      *embedded.Supervisor   // bundled Navidrome supervisor; nil in external mode wiring helpers
 	// Matcher is the live *matching.Service for the current library adapter, exposed
 	// so the long-lived resolver singleton can re-match against the CURRENT adapter
 	// after a hot-reload rebuilds the bundle. Nil when no library is configured.
@@ -624,6 +627,8 @@ func (b *Builder) Build(ctx context.Context) (ServiceBundle, error) {
 	if err := b.reconcileDownloadJobIdentity(ctx, libraryIdentity(mode, instances)); err != nil {
 		log.Printf("WARNING: download job identity reconcile: %v", err)
 	}
+
+	bundle.LibraryIdentity = libraryIdentity(mode, instances)
 
 	var creds embedded.Credentials
 	if mode == embedded.ModeBuiltIn {
