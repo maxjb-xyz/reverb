@@ -21,6 +21,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 	"github.com/maxjb-xyz/reverb/internal/notification"
 	"github.com/maxjb-xyz/reverb/internal/play"
@@ -175,6 +176,9 @@ type Deps struct {
 	// and serves per-user taste profiles. Nil in tests/legacy wiring — listen
 	// and feedback endpoints answer 503 and signal hooks are skipped.
 	Taste *taste.Service
+	// Likes stores what each user liked. Nil in tests/legacy wiring — its
+	// endpoints answer 503.
+	Likes *likes.Service
 	// LibIndex is the recommendation engine's library index and artist-
 	// similarity map. Nil in tests/legacy wiring — its endpoints answer 503.
 	LibIndex *libindex.Service
@@ -404,6 +408,10 @@ func (s *Server) routes() {
 			pr.Get("/taste/feedback", s.handleListTasteFeedback)
 			pr.Put("/taste/feedback", s.handleSetTasteFeedback)
 			pr.Delete("/taste/feedback/{kind}/{key}", s.handleClearTasteFeedback)
+			pr.Get("/likes", s.handleListLikes)
+			pr.Put("/likes", s.handleLike)
+			pr.Post("/likes/lookup", s.handleLookupLikes)
+			pr.Delete("/likes/{kind}/{key}", s.handleUnlike)
 			pr.Get("/artists/similar", s.handleSimilarArtists)
 			pr.Post("/engine/next", s.handleEngineNext)
 			pr.Get("/engine/stations", s.handleEngineStations)

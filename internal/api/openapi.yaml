@@ -721,7 +721,7 @@ paths:
       summary: >
         Thumbs-down a track ("not this song") or an artist ("less of this
         artist"). Track feedback needs the track's metadata; artist feedback
-        needs only artist.
+        needs only artist. Removes a like of the same track or artist.
       requestBody:
         required: true
         content:
@@ -746,6 +746,96 @@ paths:
         - { name: kind, in: path, required: true, schema: { type: string, enum: [track, artist] } }
         - { name: key, in: path, required: true, schema: { type: string } }
       responses: { "204": { description: removed (or was not present) } }
+  /likes:
+    get:
+      summary: The session user's likes, as a list or as a change feed.
+      description: >
+        Without since, one page of one kind, newest first; pass nextCursor as
+        cursor for the next page. With since, the change feed over all kinds,
+        for clients that keep a copy: send it empty to start a full sync, store
+        added by kind and key, drop removed, then ask again with cursor; repeat
+        at once while hasMore is true, later otherwise. A like comes again in
+        added when its library item changes, for example because it was
+        downloaded. Changes to the song's own details come through
+        /library/changes.
+      parameters:
+        - { name: kind, in: query, required: false, description: Not with since., schema: { type: string, enum: [track, album, artist], default: track } }
+        - { name: cursor, in: query, required: false, description: The nextCursor of the previous page. Not with since., schema: { type: string } }
+        - { name: since, in: query, required: false, allowEmptyValue: true, description: The cursor of the previous feed page. Opaque., schema: { type: string } }
+        - { name: limit, in: query, required: false, description: "Page size. Default 100 for the list, 500 for the feed.", schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        "200":
+          description: LikesPage, or LikesChanges when since was sent
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/LikesPage" }
+                  - { $ref: "#/components/schemas/LikesChanges" }
+        "400": { description: unknown kind or not a cursor from this API, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503":
+          description: "Likes are unavailable, or (feed only) the library has not been indexed completely yet"
+          headers:
+            Retry-After: { description: Seconds to wait, schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    put:
+      summary: >
+        Like a track, album or artist. Liking it again changes nothing. Removes
+        a thumbs-down of the same track or artist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LikeRef" }
+      responses:
+        "200": { description: The like, content: { application/json: { schema: { $ref: "#/components/schemas/Like" } } } }
+        "400": { description: unknown kind or no title, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503": { description: likes unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /likes/lookup:
+    post:
+      summary: Which of up to 500 items the session user likes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items:
+                  type: array
+                  maxItems: 500
+                  items: { $ref: "#/components/schemas/LikeLookupItem" }
+              required: [items]
+      responses:
+        "200":
+          description: The liked items only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  liked:
+                    type: object
+                    description: "From the item's id to the key of its like"
+                    additionalProperties: { type: string }
+                required: [liked]
+        "400": { description: malformed or too many items, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503": { description: likes unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /likes/{kind}/{key}:
+    delete:
+      summary: Remove a like.
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [track, album, artist] } }
+        - { name: key, in: path, required: true, description: The like's key (percent-encoded)., schema: { type: string } }
+        - { name: libraryId, in: query, required: false, description: The item's library id. Finds the like if its key has changed since., schema: { type: string } }
+      responses:
+        "204": { description: removed (or was not liked) }
+        "400": { description: unknown kind, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: unauthorized }
+        "503": { description: likes unavailable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /artists/similar:
     get:
       summary: >
@@ -965,6 +1055,10 @@ paths:
         is the EventBus topic (download.queued, download.progress,
         download.complete, download.failed, library.updated). Used by the client
         to flip a result to in-library, drive progress rings, and resync.
+
+        likes.changed goes only to the user whose likes changed. Its payload is
+        { resync, changes: [{ kind, key, liked, libraryId?, source?,
+        externalId? }] }. resync means the changes are not listed: ask again.
 
         The same socket carries the account's listening session (one per
         account, Spotify Connect style). A client joins as a device by sending
@@ -1214,6 +1308,78 @@ components:
             server now uses another library). Drop the local copy first; this
             page is the first page of a new full sync.
       required: [tracks, deleted, cursor, hasMore, reset]
+    LikeRef:
+      type: object
+      description: >
+        What to like. A library item sends libraryId; the server then takes the
+        details from its library index. Anything else sends source and
+        externalId from a search result, and becomes playable once downloaded.
+      properties:
+        kind: { type: string, enum: [track, album, artist] }
+        libraryId: { type: string }
+        source: { type: string, description: "search source, e.g. deezer" }
+        externalId: { type: string }
+        title: { type: string, description: "track title, album name or artist name" }
+        artist: { type: string }
+        album: { type: string }
+        isrc: { type: string }
+        durationMs: { type: integer }
+        coverUrl: { type: string, description: http or https }
+      required: [kind, title]
+    LikeLookupItem:
+      type: object
+      description: >
+        A library item needs only libraryId, another track source and
+        externalId. An album or artist outside the library is found by title
+        and artist.
+      properties:
+        id: { type: string, description: the caller's own name for the item }
+        kind: { type: string, enum: [track, album, artist] }
+        libraryId: { type: string }
+        source: { type: string }
+        externalId: { type: string }
+        title: { type: string }
+        artist: { type: string }
+        album: { type: string }
+        durationMs: { type: integer }
+      required: [id, kind]
+    Like:
+      allOf:
+        - { $ref: "#/components/schemas/LikeRef" }
+        - type: object
+          properties:
+            key: { type: string, description: stable identity; unique within its kind }
+            likedAt: { type: integer, description: unix seconds }
+            coverArtId: { type: string, description: only while in the library }
+            track: { $ref: "#/components/schemas/Track" }
+          required: [key, likedAt]
+    LikesPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Like" } }
+        nextCursor: { type: string, description: empty on the last page }
+        total: { type: integer }
+      required: [items, nextCursor, total]
+    LikesChanges:
+      type: object
+      properties:
+        added: { type: array, description: "Likes added or changed, all kinds", items: { $ref: "#/components/schemas/Like" } }
+        removed:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [track, album, artist] }
+              key: { type: string }
+            required: [kind, key]
+        cursor: { type: string, description: Pass as since next time }
+        hasMore: { type: boolean }
+        reset:
+          type: boolean
+          description: >
+            True when the cursor could not be continued. Drop the local copy
+            first; this page is the first page of a new full sync.
+      required: [added, removed, cursor, hasMore, reset]
     SearchResults:
       type: object
       properties:

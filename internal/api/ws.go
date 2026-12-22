@@ -12,6 +12,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/download"
 	"github.com/maxjb-xyz/reverb/internal/events"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/playback"
 	"github.com/maxjb-xyz/reverb/internal/request"
 )
@@ -28,6 +29,7 @@ var wsTopics = []string{
 	request.TopicCreated,
 	request.TopicUpdated,
 	"notification",
+	likes.TopicChanged,
 }
 
 // wsShouldForward is a pure filter that decides whether to send an event to a
@@ -37,6 +39,7 @@ var wsTopics = []string{
 //   - request.updated: forward only to the connection whose cu.ID matches the
 //     payload's TargetUserID. A malformed (non-RequestEvent) payload returns false.
 //   - request.created: forward only to connections with CapManageRequests.
+//   - notification, likes.changed: forward only to the user they are about.
 //   - all other topics: always forward (preserves existing download event behavior).
 func wsShouldForward(cu auth.CurrentUser, ev events.Event) bool {
 	switch ev.Topic {
@@ -51,6 +54,9 @@ func wsShouldForward(cu auth.CurrentUser, ev events.Event) bool {
 	case "notification":
 		ne, ok := ev.Payload.(core.NotificationEvent)
 		return ok && cu.ID == ne.TargetUserID
+	case likes.TopicChanged:
+		le, ok := ev.Payload.(likes.Event)
+		return ok && cu.ID == le.TargetUserID
 	default:
 		return true
 	}

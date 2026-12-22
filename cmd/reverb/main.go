@@ -32,6 +32,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library/embedded"
 	"github.com/maxjb-xyz/reverb/internal/library/lyrics"
 	"github.com/maxjb-xyz/reverb/internal/library/subsonic"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/llm"
 	anthropicllm "github.com/maxjb-xyz/reverb/internal/llm/anthropic"
 	"github.com/maxjb-xyz/reverb/internal/llm/openaichat"
@@ -240,6 +241,14 @@ func main() {
 			}
 		}()
 	}
+	// Likes and taste keep each other in step: a like lifts a song's score, and
+	// a thumbs-down takes the like away.
+	tasteSvc := taste.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
+	likesSvc := likes.New(likes.Deps{
+		DB: st.DB(), Catalog: catalogSvc, Index: indexSvc, Taste: tasteSvc, Bus: bus, Now: time.Now, NewID: uuid.NewString,
+	})
+	tasteSvc.SetLikes(likesSvc)
+	indexSvc.OnIndexed(func() { likesSvc.ReconcileAll(ctx) })
 	indexSvc.Start(ctx, libChanged, 45*time.Second, 6*time.Hour)
 
 	// Start the bundled-library supervisor (no-op in external mode).
@@ -287,7 +296,6 @@ func main() {
 	// catalogSvc is already constructed above (before Build) and injected into the Manager.
 	playSvc := play.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
 	statsSvc := play.NewStats(st.Q())
-	tasteSvc := taste.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
 	engineSvc := engine.New(st.Q(), tasteSvc, indexSvc, func() []search.ArtistTopTracksProvider {
 		_, sources := engineLive()
 		var out []search.ArtistTopTracksProvider
@@ -377,6 +385,7 @@ func main() {
 		Stats:         statsSvc,
 		Scrobble:      scrobbleSvc,
 		Taste:         tasteSvc,
+		Likes:         likesSvc,
 		LibIndex:      indexSvc,
 		Engine:        engineSvc,
 		Mixes:         mixSvc,
