@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { AudioEngine, type PlayerState } from './audioEngine'
 import { loadPlaybackPrefs, savePlaybackPrefs } from './playbackPrefs'
+import { streamUrl, type StreamQuality } from './libraryApi'
 import type { Track } from './types'
 import { contextFromPath, setPlayContext, type PlayContext } from './playContext'
 import {
@@ -14,7 +15,8 @@ import {
 } from './playbackSession'
 
 // Single imperative engine instance, living OUTSIDE React.
-export const engine = new AudioEngine()
+let streamQuality = loadPlaybackPrefs().streamQuality
+export const engine = new AudioEngine(undefined, (t) => streamUrl(t.id, streamQuality))
 // Device-level playback preferences. Nothing is routed through Web Audio here:
 // that waits for the first play, which is a user gesture.
 engine.setCrossfade(loadPlaybackPrefs().crossfadeMs)
@@ -43,6 +45,9 @@ interface PlayerActions {
   cycleRepeat(): void
   /** Crossfade length in ms (0 = off); remembered on this device. */
   setCrossfade(ms: number): void
+  streamQuality: StreamQuality
+  /** Applies from the next song; remembered on this device. */
+  setStreamQuality(quality: StreamQuality): void
 }
 
 export type PlayerStore = PlayerState & PlayerActions
@@ -111,6 +116,13 @@ export const usePlayer = create<PlayerStore>((set) => {
     setCrossfade: (ms) => {
       engine.setCrossfade(ms)
       savePlaybackPrefs({ ...loadPlaybackPrefs(), crossfadeMs: engine.getState().crossfadeMs })
+    },
+    streamQuality,
+    setStreamQuality: (quality) => {
+      streamQuality = quality
+      set({ streamQuality: quality })
+      savePlaybackPrefs({ ...loadPlaybackPrefs(), streamQuality: quality })
+      engine.refreshPreload()
     },
   }
 })

@@ -1,4 +1,5 @@
 import { Segmented } from '../ui'
+import type { StreamQuality } from '../../lib/libraryApi'
 import { usePlayer } from '../../lib/playerStore'
 
 const CROSSFADE_OPTIONS = [
@@ -9,10 +10,19 @@ const CROSSFADE_OPTIONS = [
   { value: 12000, label: '12 s' },
 ]
 
+const QUALITY_OPTIONS: { value: StreamQuality; label: string }[] = [
+  { value: 'original', label: 'Original' },
+  { value: 'high', label: 'High' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'low', label: 'Low' },
+]
+
 /** Playback tab panel: settings for how this device plays music. */
 export function PlaybackSection() {
   const crossfadeMs = usePlayer((s) => s.crossfadeMs)
   const setCrossfade = usePlayer((s) => s.setCrossfade)
+  const streamQuality = usePlayer((s) => s.streamQuality)
+  const setStreamQuality = usePlayer((s) => s.setStreamQuality)
   // A value saved by an older build may not be one of the steps; show the nearest.
   const selected = CROSSFADE_OPTIONS.reduce((best, o) =>
     Math.abs(o.value - crossfadeMs) < Math.abs(best.value - crossfadeMs) ? o : best,
@@ -29,6 +39,17 @@ export function PlaybackSection() {
         </div>
         <div className="flex-none">
           <Segmented options={CROSSFADE_OPTIONS} value={selected} onChange={setCrossfade} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:gap-5">
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-bold text-text-primary">Streaming quality</div>
+          <div className="text-xs text-text-secondary mt-0.5">
+            Lower qualities use less data: about 256, 160 and 96 kbps. Starts with the next song. Saved on this device.
+          </div>
+        </div>
+        <div className="flex-none">
+          <Segmented options={QUALITY_OPTIONS} value={streamQuality} onChange={setStreamQuality} />
         </div>
       </div>
     </div>
