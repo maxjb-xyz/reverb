@@ -17,6 +17,7 @@ import { TrackRow } from '../components/ui/TrackRow'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Toggle, Select, Icon, ConfirmDialog } from '../components/ui'
 import { PortalMenu } from '../components/PortalMenu'
+import { QueueMenuItems } from '../components/QueueMenu'
 import type { ExternalResult, ExternalTrackRef, AlbumDetailTrack, Track } from '../lib/types'
 import { usePlayer } from '../lib/playerStore'
 import { useAuthStore } from '../lib/authStore'
@@ -500,7 +501,11 @@ export default function SyncedPlaylist() {
                   onClose={() => setMenuOpen(false)}
                   label="Synced playlist options"
                   widthClass="w-72"
+                  keyboard
                 >
+                  <div className="border-b border-border-subtle p-1">
+                    <QueueMenuItems tracks={ownedTracks} onDone={() => setMenuOpen(false)} />
+                  </div>
                   {/* Schedule settings panel — hidden for one-time imports */}
                   {detail.mode !== 'once' && (
                     <div className="px-4 py-3 space-y-3 border-b border-border-subtle">

@@ -22,6 +22,7 @@ import { Cover } from '../ui/Cover'
 import { IconButton } from '../ui/IconButton'
 import { DJControl } from '../dj/DJControl'
 import { DevicePicker } from '../DevicePicker'
+import { SleepTimerButton } from '../SleepTimerButton'
 import { Icon } from '../ui/Icon'
 import { Waveform } from '../ui/Waveform'
 import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
@@ -317,7 +318,7 @@ export function PlayerBar() {
       </div>
 
       {/* ── RIGHT: queue + volume ───────────────────────────────────────── */}
-      <div className="relative z-10 flex items-center justify-end gap-3 pr-2">
+      <div className="relative z-10 flex items-center justify-end gap-1.5 pr-2 lg:gap-3">
         <DJControl />
         {current && hasLyrics && (
           <IconButton
@@ -335,6 +336,7 @@ export function PlayerBar() {
           size="sm"
           onClick={() => togglePanel('nowplaying')}
         />
+        {current && <SleepTimerButton />}
         <DevicePicker />
 
         {/* Volume — icon + slider (styled thumb + accent fill in index.css) */}
@@ -353,7 +355,7 @@ export function PlayerBar() {
             value={volume}
             aria-label="Volume"
             onChange={(e) => setVolume(Number(e.target.value))}
-            className="rvb-range h-1 w-24 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="rvb-range h-1 w-14 rounded-full lg:w-24 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             style={{
               background: `linear-gradient(to right, rgb(var(--color-accent)) ${volume * 100}%, var(--border-subtle) ${volume * 100}%)`,
             }}

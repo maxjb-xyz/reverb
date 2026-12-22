@@ -4,6 +4,7 @@ import type { Track } from '../../lib/types'
 import { formatDuration } from '../../lib/types'
 import { trackCoverUrl } from '../../lib/libraryApi'
 import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { TrackMenu } from '../TrackMenu'
 import { Cover } from './Cover'
 import { Equalizer } from './Equalizer'
 import { Icon } from './Icon'
@@ -37,9 +38,11 @@ interface TrackRowProps {
    *  row would repeat the same artwork and album name. The hover play button
    *  moves into the index cell. */
   variant?: 'default' | 'album'
+  /** False when the track has an id but is not in the library, so it can't be queued. */
+  queueable?: boolean
 }
 
-export function TrackRow({ track, index, active = false, playing, onPlay, right, coverSrc, rightWidth = 'auto', artistNode, albumNode, artistTo, albumTo, caption, variant = 'default' }: TrackRowProps) {
+export function TrackRow({ track, index, active = false, playing, onPlay, right, coverSrc, rightWidth = 'auto', artistNode, albumNode, artistTo, albumTo, caption, variant = 'default', queueable = true }: TrackRowProps) {
   const compact = variant === 'album'
   // coverSrc overrides (external Spotify images); otherwise use album cover directly
   // (album art reliably resolves; per-song embedded art is usually absent).
@@ -47,6 +50,7 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
   const [menuOpen, setMenuOpen] = useState(false)
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.target !== e.currentTarget) return // a button or link inside the row
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       onPlay()
@@ -68,13 +72,13 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
       onClick={handleTap}
       onKeyDown={handleKeyDown}
       className={[
-        // Phones: index · cover · title · right · add. The album and duration
+        // Phones: index · cover · title · right · more. The album and duration
         // columns only exist from md up, and the right slot sizes to its content
         // there — a fixed desktop template would squeeze the title to nothing.
         'group w-full grid items-center gap-2.5 px-2 py-2 rounded-md text-left',
         compact
-          ? 'grid-cols-[20px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_minmax(0,1fr)_var(--row-right)_36px_44px]'
-          : 'grid-cols-[20px_40px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_40px_minmax(0,1fr)_minmax(0,1fr)_var(--row-right)_36px_44px]',
+          ? 'grid-cols-[20px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_minmax(0,1fr)_var(--row-right)_60px_44px]'
+          : 'grid-cols-[20px_40px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_40px_minmax(0,1fr)_minmax(0,1fr)_var(--row-right)_60px_44px]',
         'md:gap-3.5 md:px-2.5',
         'transition-colors duration-200 hover:bg-white/[.07] cursor-default',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
@@ -181,18 +185,19 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
         {right}
       </span>
 
-      {/* Add-to-playlist button — only for owned tracks (truthy track.id) */}
+      {/* Add to playlist and More — only for owned tracks (truthy track.id).
+          Phones have room for one button: More, which also adds to playlists. */}
       <span className="flex items-center justify-center">
         {track.id ? (
+          <>
           <button
             type="button"
             aria-label="Add to playlist"
             onClick={(e) => { e.stopPropagation(); setMenuOpen(true) }}
             onDoubleClick={(e) => e.stopPropagation()}
             className={[
-              'inline-grid place-items-center w-7 h-7 rounded-md',
+              'hidden md:inline-grid place-items-center w-7 h-7 rounded-md',
               'text-text-muted hover:text-text-primary',
-              // Touch has no hover, so the button stays visible below md.
               'md:opacity-0 md:group-hover:opacity-100',
               'transition-opacity duration-150',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:opacity-100',
@@ -200,6 +205,15 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
           >
             <Icon name="plus" className="w-3.5 h-3.5" />
           </button>
+          <TrackMenu
+            track={track}
+            queueable={queueable}
+            onAddToPlaylist={() => setMenuOpen(true)}
+            artistTo={artistTo ?? (track.artistId ? `/artist/library/${track.artistId}` : undefined)}
+            // An album page doesn't need a link to itself.
+            albumTo={compact ? undefined : albumTo ?? (track.albumId ? `/album/library/${track.albumId}` : undefined)}
+          />
+          </>
         ) : null}
       </span>
 

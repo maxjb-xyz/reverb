@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,9 +36,12 @@ type Player struct {
 	shuffle  bool
 	order    []int // shuffle order of queue indices
 	orderPos int
-	repeat   string
-	volume   float64
-	posMs    int64
+	// pins are queue indices added with "play next" and not played yet, in
+	// play order. Shuffling keeps them right after the current track.
+	pins   []int
+	repeat string
+	volume float64
+	posMs  int64
 
 	// The track being decoded. gen invalidates loads and pumps that belong to
 	// an earlier track.
@@ -207,6 +211,13 @@ func (p *Player) stopSourceLocked() {
 func (p *Player) loadLocked(startMs int64) {
 	p.stopSourceLocked()
 	p.posMs = startMs
+	// The track playing is no longer waiting to play next.
+	p.mapPinsLocked(func(i int) int {
+		if i == p.index {
+			return -1
+		}
+		return i
+	})
 	if p.closed || p.index < 0 || p.index >= len(p.queue) {
 		return
 	}
@@ -360,13 +371,20 @@ func (p *Player) rebuildShuffleLocked() {
 		p.orderPos = 0
 		return
 	}
-	p.order = rand.Perm(len(p.queue))
-	if p.index >= 0 {
-		for i, v := range p.order {
-			if v == p.index {
-				p.order[0], p.order[i] = p.order[i], p.order[0]
-				break
-			}
+	// The current track first, then those asked to play next, then the rest.
+	p.order = make([]int, 0, len(p.queue))
+	if p.index >= 0 && p.index < len(p.queue) {
+		p.order = append(p.order, p.index)
+	}
+	for _, i := range p.pins {
+		if i != p.index {
+			p.order = append(p.order, i)
+		}
+	}
+	lead := len(p.order)
+	for _, i := range rand.Perm(len(p.queue)) {
+		if !slices.Contains(p.order[:lead], i) {
+			p.order = append(p.order, i)
 		}
 	}
 	p.orderPos = 0
@@ -387,6 +405,7 @@ func (p *Player) Adopt(st *playback.State, play bool) {
 	p.do(func() bool {
 		p.stopSourceLocked()
 		p.queue = nil
+		p.pins = nil
 		p.index = -1
 		p.playing = false
 		p.posMs = 0
@@ -429,6 +448,7 @@ func (p *Player) PlayTracks(tracks []playback.Track, index int) {
 			index = 0
 		}
 		p.queue = append([]playback.Track(nil), tracks...)
+		p.pins = nil
 		p.index = index
 		p.failures = 0
 		p.rebuildShuffleLocked()
@@ -445,11 +465,7 @@ func (p *Player) PlayNext(t playback.Track) {
 		if at < 0 || at > len(p.queue) {
 			at = len(p.queue)
 		}
-		q := make([]playback.Track, 0, len(p.queue)+1)
-		q = append(q, p.queue[:at]...)
-		q = append(q, t)
-		q = append(q, p.queue[at:]...)
-		p.queue = q
+		p.insertLocked(at, []playback.Track{t})
 		p.index = at
 		p.failures = 0
 		p.rebuildShuffleLocked()
@@ -459,24 +475,122 @@ func (p *Player) PlayNext(t playback.Track) {
 	})
 }
 
+// insertLocked puts tracks into the queue at index at, moving the current
+// index, the shuffle order and the pins along with their tracks. The new
+// tracks are not in the shuffle order yet.
+func (p *Player) insertLocked(at int, tracks []playback.Track) {
+	n := len(tracks)
+	q := make([]playback.Track, 0, len(p.queue)+n)
+	q = append(q, p.queue[:at]...)
+	q = append(q, tracks...)
+	p.queue = append(q, p.queue[at:]...)
+	if p.index >= at {
+		p.index += n
+	}
+	for i, v := range p.order {
+		if v >= at {
+			p.order[i] = v + n
+		}
+	}
+	p.mapPinsLocked(func(i int) int {
+		if i >= at {
+			return i + n
+		}
+		return i
+	})
+}
+
+// mapPinsLocked renumbers the pins after a queue edit; -1 drops one.
+func (p *Player) mapPinsLocked(f func(int) int) {
+	var pins []int
+	for _, i := range p.pins {
+		if j := f(i); j >= 0 {
+			pins = append(pins, j)
+		}
+	}
+	p.pins = pins
+}
+
 // Enqueue adds t to the end.
-func (p *Player) Enqueue(t playback.Track) {
+func (p *Player) Enqueue(t playback.Track) { p.EnqueueAll([]playback.Track{t}) }
+
+// EnqueueAll adds tracks to the end, up to the queue limit.
+func (p *Player) EnqueueAll(tracks []playback.Track) {
 	p.do(func() bool {
-		p.queue = append(p.queue, t)
+		tracks = p.roomForLocked(tracks)
+		if len(tracks) == 0 {
+			return false
+		}
 		if p.index < 0 {
 			p.index = 0
+			p.rebuildShuffleLocked()
 		}
-		if p.shuffle {
-			// Shuffle the new track in among those not yet played.
-			p.order = append(p.order, len(p.queue)-1)
-			if rest := len(p.order) - p.orderPos - 1; rest > 1 {
-				j := p.orderPos + 1 + rand.IntN(rest)
-				last := len(p.order) - 1
-				p.order[j], p.order[last] = p.order[last], p.order[j]
+		for _, t := range tracks {
+			p.queue = append(p.queue, t)
+			if !p.shuffle {
+				continue
 			}
+			last := len(p.queue) - 1
+			if last == 0 {
+				p.order, p.orderPos = []int{0}, 0
+				continue
+			}
+			// Shuffle the new track in among those not yet played, but behind
+			// the ones asked to play next.
+			from := p.orderPos + 1
+			for i := from; i < len(p.order); i++ {
+				if slices.Contains(p.pins, p.order[i]) {
+					from = i + 1
+				}
+			}
+			p.order = slices.Insert(p.order, from+rand.IntN(len(p.order)-from+1), last)
 		}
 		return true
 	})
+}
+
+// QueueNext puts tracks right after the current one, in order, without
+// skipping to them. They play next even while shuffling.
+func (p *Player) QueueNext(tracks []playback.Track) {
+	p.do(func() bool {
+		tracks = p.roomForLocked(tracks)
+		if len(tracks) == 0 {
+			return false
+		}
+		if p.index < 0 {
+			// Nothing queued: the first one becomes the current track.
+			p.index = 0
+			p.queue = append([]playback.Track(nil), tracks...)
+			p.pins = nil
+			for i := 1; i < len(tracks); i++ {
+				p.pins = append(p.pins, i)
+			}
+			p.rebuildShuffleLocked()
+			return true
+		}
+		at := p.index + 1
+		p.insertLocked(at, tracks)
+		fresh := make([]int, len(tracks))
+		for i := range fresh {
+			fresh[i] = at + i
+		}
+		p.pins = append(append([]int(nil), fresh...), p.pins...)
+		if p.shuffle {
+			p.order = slices.Insert(p.order, p.orderPos+1, fresh...)
+		}
+		return true
+	})
+}
+
+// roomForLocked cuts tracks to what still fits: the session refuses a state
+// with a longer queue.
+func (p *Player) roomForLocked(tracks []playback.Track) []playback.Track {
+	room := max(0, playback.MaxQueue-len(p.queue))
+	if len(tracks) > room {
+		p.log.Warn("discord: queue is full", "dropped", len(tracks)-room)
+		return tracks[:room]
+	}
+	return tracks
 }
 
 // Play resumes (or starts the current track).
@@ -573,6 +687,13 @@ func (p *Player) JumpTo(index int) {
 				}
 			}
 		}
+		// Jumping past a track that was to play next gives it up.
+		p.mapPinsLocked(func(i int) int {
+			if p.shuffle && slices.Index(p.order, i) < p.orderPos || !p.shuffle && i < index {
+				return -1
+			}
+			return i
+		})
 		p.retries = 0
 		p.playing = true
 		p.loadLocked(0)
@@ -588,6 +709,15 @@ func (p *Player) RemoveAt(index int) {
 		}
 		wasCurrent := index == p.index
 		p.queue = append(p.queue[:index:index], p.queue[index+1:]...)
+		p.mapPinsLocked(func(i int) int {
+			switch {
+			case i == index:
+				return -1
+			case i > index:
+				return i - 1
+			}
+			return i
+		})
 		if index < p.index {
 			p.index--
 		}
@@ -618,15 +748,20 @@ func (p *Player) MoveItem(from, to int) {
 		q := append(p.queue[:from:from], p.queue[from+1:]...)
 		q = append(q[:to:to], append([]playback.Track{t}, q[to:]...)...)
 		p.queue = q
-		// Follow the current entry by position first (duplicates share ids).
-		switch {
-		case from == curIdx:
-			p.index = to
-		case from < curIdx && to >= curIdx:
-			p.index = curIdx - 1
-		case from > curIdx && to <= curIdx:
-			p.index = curIdx + 1
+		// Follow entries by position (duplicates share ids).
+		moved := func(i int) int {
+			switch {
+			case from == i:
+				return to
+			case from < i && to >= i:
+				return i - 1
+			case from > i && to <= i:
+				return i + 1
+			}
+			return i
 		}
+		p.index = moved(curIdx)
+		p.mapPinsLocked(moved)
 		p.rebuildShuffleLocked()
 		return true
 	})
@@ -696,9 +831,9 @@ func (p *Player) Apply(cmd *playback.Command) {
 	case "moveItem":
 		p.MoveItem(cmd.From, cmd.To)
 	case "enqueue":
-		if cmd.Track != nil {
-			p.Enqueue(*cmd.Track)
-		}
+		p.EnqueueAll(cmd.QueueTracks())
+	case "enqueueNext":
+		p.QueueNext(cmd.QueueTracks())
 	case "playTracks":
 		p.PlayTracks(cmd.Tracks, cmd.Index)
 	}

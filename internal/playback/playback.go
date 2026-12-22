@@ -59,7 +59,14 @@ type DeviceInfo struct {
 	Name string `json:"name"`
 	// Kind is a hint for the icon: "web", "desktop", "phone", "discord".
 	Kind string `json:"kind"`
+	// Features names optional commands the device understands (FeatureQueueBatch).
+	// A client built before a feature existed sends none, so a remote knows
+	// not to send it that command.
+	Features []string `json:"features,omitempty"`
 }
+
+// FeatureQueueBatch: the device takes "enqueueNext", and "enqueue" with Tracks.
+const FeatureQueueBatch = "queueBatch"
 
 // Track is a queue entry: a library track as the player knows it.
 type Track struct {
@@ -97,7 +104,7 @@ type Session struct {
 // Command is a remote control action for the active device.
 type Command struct {
 	Action string `json:"action"`
-	// playTracks
+	// playTracks, enqueueNext, enqueue (several at once)
 	Tracks  []Track         `json:"tracks,omitempty"`
 	Context json.RawMessage `json:"context,omitempty"`
 	// playTracks (start index), jumpTo, removeAt
@@ -109,7 +116,7 @@ type Command struct {
 	PositionMs int64 `json:"positionMs,omitempty"`
 	// setVolume
 	Volume float64 `json:"volume,omitempty"`
-	// enqueue
+	// enqueue, enqueueNext (one track; Tracks wins when both are set)
 	Track *Track `json:"track,omitempty"`
 	// Base is the QueueOffset of the state the sender was looking at; Index,
 	// From and To count from it.
@@ -120,7 +127,19 @@ type Command struct {
 var commandActions = map[string]bool{
 	"play": true, "pause": true, "toggle": true, "next": true, "prev": true,
 	"seek": true, "setVolume": true, "toggleShuffle": true, "cycleRepeat": true,
-	"jumpTo": true, "playTracks": true, "enqueue": true, "removeAt": true, "moveItem": true,
+	"jumpTo": true, "playTracks": true, "enqueue": true,
+	"enqueueNext": true, "removeAt": true, "moveItem": true,
+}
+
+// QueueTracks is what an enqueue or enqueueNext command adds, in order.
+func (c *Command) QueueTracks() []Track {
+	if len(c.Tracks) > 0 {
+		return c.Tracks
+	}
+	if c.Track != nil {
+		return []Track{*c.Track}
+	}
+	return nil
 }
 
 // Transfer moves playback to DeviceID. Play says whether to start playing
@@ -144,6 +163,7 @@ const (
 	maxNameLen    = 64
 	maxIDLen      = 128
 	maxContextLen = 4096
+	maxFeatures   = 16
 )
 
 func validRepeat(r string) bool { return r == "off" || r == "all" || r == "one" }
@@ -199,8 +219,11 @@ func sanitizeCommand(c *Command) bool {
 		if len(c.Tracks) == 0 || c.Index < 0 || c.Index >= len(c.Tracks) {
 			return false
 		}
-	case "enqueue":
-		if c.Track == nil || c.Track.ID == "" {
+	case "enqueue", "enqueueNext":
+		if c.Track != nil && c.Track.ID == "" {
+			return false
+		}
+		if len(c.QueueTracks()) == 0 {
 			return false
 		}
 	case "setVolume":
@@ -224,6 +247,15 @@ func sanitizeDevice(d *DeviceInfo) bool {
 	}
 	if d.Name == "" {
 		d.Name = "Unknown device"
+	}
+	if len(d.Features) > maxFeatures {
+		d.Features = d.Features[:maxFeatures]
+	}
+	for _, f := range d.Features {
+		if f == "" || len(f) > maxNameLen {
+			d.Features = nil
+			break
+		}
 	}
 	switch d.Kind {
 	case "web", "desktop", "phone", "discord":

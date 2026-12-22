@@ -38,6 +38,8 @@ export type IconName =
   | 'thumbs-down'
   | 'radio'
   | 'compass'
+  | 'more'
+  | 'moon'
 
 /**
  * Per-icon descriptor.
@@ -254,6 +256,20 @@ const icons: Record<IconName, IconDef> = {
         <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
       </>
     ),
+  },
+  // more: three dots, opens a menu
+  more: {
+    content: (
+      <>
+        <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
+  // moon: sleep timer
+  moon: {
+    content: <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" />,
   },
   // compass: Discover Weekly (new music to explore)
   compass: {

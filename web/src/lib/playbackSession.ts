@@ -18,7 +18,12 @@ export interface Device {
   id: string
   name: string
   kind: DeviceKind
+  /** Optional commands it understands; missing on older builds. */
+  features?: string[]
 }
+
+/** The device takes enqueueNext, and enqueue with several tracks. */
+const FEATURE_QUEUE_BATCH = 'queueBatch'
 
 /** What the active device last reported (server times in unix ms). */
 export interface RemoteState {
@@ -55,6 +60,7 @@ export interface Command {
     | 'jumpTo'
     | 'playTracks'
     | 'enqueue'
+    | 'enqueueNext'
     | 'removeAt'
     | 'moveItem'
   tracks?: Track[]
@@ -323,8 +329,10 @@ function applyCommand(cmd: Command) {
     case 'moveItem':
       return e.moveItem(at(cmd.from), at(cmd.to))
     case 'enqueue':
-      if (cmd.track) e.enqueue(cmd.track)
-      return
+    case 'enqueueNext': {
+      const tracks = cmd.tracks?.length ? cmd.tracks : cmd.track ? [cmd.track] : []
+      return cmd.action === 'enqueue' ? e.enqueueAll(tracks) : e.enqueueNext(tracks)
+    }
     case 'playTracks':
       if (!cmd.tracks?.length) return
       setPlayContext(cmd.context ?? { kind: 'other' })
@@ -451,7 +459,7 @@ export function setPlaybackTransport(fn: Send | null) {
   useSession.setState({ connected: true })
   fn({
     type: 'playback.hello',
-    payload: { id: s.deviceId, name: describeBrowser(), kind: isPhone() ? 'phone' : 'web' },
+    payload: { id: s.deviceId, name: describeBrowser(), kind: isPhone() ? 'phone' : 'web', features: [FEATURE_QUEUE_BATCH] },
   })
 }
 
@@ -475,6 +483,54 @@ export function sendCommand(cmd: Command) {
   frame('playback.command', c)
 }
 
+// Tracks waiting to go to a device that takes one at a time. Sent a few at a
+// time: the server drops a device that falls too far behind.
+let trickle: { deviceId: string; tracks: Track[]; timer: ReturnType<typeof setTimeout> | null } | null = null
+const TRICKLE_SIZE = 5
+const TRICKLE_MS = 500
+
+function sendTrickle() {
+  const t = trickle
+  if (!t) return
+  t.timer = null
+  if (!isRemote() || useSession.getState().activeDeviceId !== t.deviceId) {
+    trickle = null
+    return
+  }
+  for (const track of t.tracks.splice(0, TRICKLE_SIZE)) sendCommand({ action: 'enqueue', track })
+  if (t.tracks.length > 0) t.timer = setTimeout(sendTrickle, TRICKLE_MS)
+  else trickle = null
+}
+
+export interface Queued {
+  /** 'end' when "play next" was asked for but the device is too old to do it. */
+  placed: 'next' | 'end'
+  count: number
+}
+
+/**
+ * Add tracks to the active device's queue. A device on an older build ignores
+ * enqueueNext and batches, so it gets them one by one at the end instead.
+ */
+export function queueOnRemote(tracks: Track[], where: 'next' | 'end'): Queued {
+  const list = tracks.slice(0, MAX_COMMAND_TRACKS)
+  if (list.length === 0) return { placed: where, count: 0 }
+  const s = useSession.getState()
+  const target = s.devices.find((d) => d.id === s.activeDeviceId)
+  if (target?.features?.includes(FEATURE_QUEUE_BATCH)) {
+    const action = where === 'next' ? 'enqueueNext' : 'enqueue'
+    sendCommand(list.length === 1 ? { action, track: list[0] } : { action, tracks: list })
+    return { placed: where, count: list.length }
+  }
+  if (trickle?.deviceId === s.activeDeviceId) trickle.tracks.push(...list)
+  else {
+    if (trickle?.timer) clearTimeout(trickle.timer)
+    trickle = { deviceId: s.activeDeviceId, tracks: [...list], timer: null }
+  }
+  if (!trickle.timer) sendTrickle()
+  return { placed: 'end', count: list.length }
+}
+
 /** Move playback to `deviceId` (this tab's own id to play here). */
 export function transferTo(deviceId: string, play = true) {
   frame('playback.transfer', { deviceId, play })
@@ -489,5 +545,7 @@ export function resetPlaybackSession() {
   wasPlaying = false
   pendingClaim = false
   windowStart = 0
+  if (trickle?.timer) clearTimeout(trickle.timer)
+  trickle = null
   useSession.setState({ connected: false, devices: [], activeDeviceId: '', remote: null, clockOffsetMs: 0 })
 }

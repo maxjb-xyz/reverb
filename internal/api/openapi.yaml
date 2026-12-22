@@ -928,7 +928,7 @@ paths:
 
         The same socket carries the account's listening session (one per
         account, Spotify Connect style). A client joins as a device by sending
-        playback.hello {id,name,kind}. It may then send playback.claim (State:
+        playback.hello {id,name,kind,features?}. It may then send playback.claim (State:
         "I started playing here", makes it the active device), playback.state
         (State, only from the active device), playback.command ({action,...},
         relayed to the active device) and playback.transfer {deviceId,play}.
@@ -938,6 +938,16 @@ paths:
         playback.command to the active device. State is {queue,index,positionMs,
         playing,shuffle,repeat,volume,updatedAt}; queues are capped at 1000 tracks
         and frames at 1 MiB. See internal/playback.
+
+        Command actions: play, pause, toggle, next, prev, seek {positionMs},
+        setVolume {volume}, toggleShuffle, cycleRepeat, jumpTo {index},
+        playTracks {tracks,index,context}, enqueue {track} or {tracks} (add to
+        the end), enqueueNext {track} or {tracks} (add right after the current
+        track, in order, also while shuffling), removeAt {index} and
+        moveItem {from,to}. A device that understands enqueueNext, and enqueue
+        with tracks, lists "queueBatch" in features; each entry in
+        playback.session devices carries its features. Send other devices only
+        enqueue {track}, one track at a time: they ignore the rest.
       responses:
         "101": { description: Switching Protocols (WebSocket upgrade) }
         "401": { description: unauthorized }
