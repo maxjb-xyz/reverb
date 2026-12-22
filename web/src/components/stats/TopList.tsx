@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom'
 import { Cover } from '../ui/Cover'
-import { coverUrl, useAlbums, useArtists } from '../../lib/libraryApi'
+import { coverUrl } from '../../lib/libraryApi'
 import { msToHuman } from '../../lib/range'
 import { usePlayer } from '../../lib/playerStore'
 import type { TopRow } from '../../lib/statsApi'
@@ -12,10 +12,6 @@ interface Props {
   title: string
   rows: TopRow[]
   kind: EntityKind
-}
-
-function metadataKey(name: string, artist = ''): string {
-  return `${name}\u0000${artist}`.trim().toLocaleLowerCase()
 }
 
 /** Returns the primary display name for a row based on its kind. */
@@ -47,37 +43,22 @@ function trackFromTopRow(row: TopRow): Track {
 export function TopList({ title, rows, kind }: Props) {
   const navigate = useNavigate()
   const playTrackList = usePlayer((s) => s.playTrackList)
-  // Stats can cover older listening history, so the default "newest" 50-album
-  // browse result is insufficient to resolve its artwork.
-  const albums = useAlbums('alphabeticalByName', 500)
-  const artists = useArtists()
 
   return (
     <section aria-label={title}>
       <h2 className="text-base font-bold text-text-primary mb-3">{title}</h2>
       <div className="flex flex-col gap-0.5">
         {rows.map((row, i) => {
-          const album = (albums.data ?? []).find((item) => metadataKey(item.name, item.artist) === metadataKey(row.Album, row.Artist))
-          const artist = (artists.data ?? []).find((item) => metadataKey(item.name) === metadataKey(row.Artist))
-          const artistAlbum = kind === 'artist'
-            ? (albums.data ?? []).find((item) => metadataKey(item.artist) === metadataKey(row.Artist))
-            : undefined
-          // A catalog ID resolves through the server to the library cover. It is
-          // present for tracks and is the reliable fallback when browse metadata
-          // is unavailable or has slightly different casing.
-          const coverID = kind === 'artist'
-            ? artist?.coverArtId || artistAlbum?.coverArtId || row.CatalogID
-            : album?.coverArtId || row.CatalogID
-          const src = row.CoverURL || coverUrl(coverID, 48)
-          const path = kind === 'artist'
-            ? row.Source && row.ArtistExternalID
-              ? `/artist/${row.Source}/${encodeURIComponent(row.ArtistExternalID)}`
-              : artist ? `/artist/library/${encodeURIComponent(artist.id)}` : null
-            : kind === 'album'
-              ? row.Source && row.AlbumExternalID
-                ? `/album/${row.Source}/${encodeURIComponent(row.AlbumExternalID)}`
-                : album ? `/album/library/${encodeURIComponent(album.id)}` : null
-              : null
+          // A catalog id also resolves to a cover, for music that isn't in the
+          // library any more.
+          const src = row.CoverURL || coverUrl(row.libraryCoverId || row.CatalogID, 48)
+          const external = kind === 'artist' ? row.ArtistExternalID : row.AlbumExternalID
+          const owned = kind === 'artist' ? row.libraryArtistId : row.libraryAlbumId
+          const path =
+            kind === 'track' ? null
+            : row.Source && external ? `/${kind}/${row.Source}/${encodeURIComponent(external)}`
+            : owned ? `/${kind}/library/${encodeURIComponent(owned)}`
+            : null
           const name = displayName(kind, row)
           const meta = `${row.Plays} plays · ${msToHuman(row.MsPlayed)}`
           // aria-label: descriptive for tracks; just the name for artist/album rows

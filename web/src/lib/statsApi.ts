@@ -14,7 +14,14 @@ export interface SummaryStats {
   MsPlayed: number
 }
 
-export interface TopRow {
+/** Where a row's names were found in the library; unset when they weren't. */
+export interface LibraryRef {
+  libraryAlbumId?: string
+  libraryArtistId?: string
+  libraryCoverId?: string
+}
+
+export interface TopRow extends LibraryRef {
   CatalogID: string
   Title: string
   Artist: string
@@ -41,7 +48,7 @@ export interface ClockCell {
   MsPlayed: number
 }
 
-export interface RecentRow {
+export interface RecentRow extends LibraryRef {
   ID: string
   CatalogID: string
   Title: string
