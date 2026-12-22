@@ -28,7 +28,8 @@ import { startRadioRefill } from '../lib/radio'
 import { startDJWatcher } from '../lib/dj'
 import { startNowPlaying } from '../lib/nowPlaying'
 import { startMediaSession } from '../lib/mediaSession'
-import { recordPlay, updatePlay } from '../lib/playApi'
+import { queueListen, queuePlay, queuePlayProgress, startOutbox } from '../lib/playOutbox'
+import { useAuthStore } from '../lib/authStore'
 import { useToastStore } from '../lib/toastStore'
 
 function RouteLoading() {
@@ -56,34 +57,22 @@ export function AppShell() {
   // download store, TanStack invalidation, and play-when-ready auto-play.
   useRealtime()
 
-  // One app-wide play tracker: scores qualified plays off the audio engine,
-  // POSTs them to /api/v1/plays, then PATCHes the final listened time.  Starts once when AppShell mounts and cleans
-  // up (unsubscribes) when it unmounts.
+  // One app-wide play tracker: scores qualified plays off the audio engine and
+  // puts them, and later their final listened time, in the outbox. The outbox
+  // sends them and keeps what it could not send, also across reloads.
   const queryClient = useQueryClient()
   const pushToast = useToastStore((s) => s.push)
-  useEffect(() => startPlayTracker(engine, async (input) => {
-    try {
-      const id = await recordPlay(input)
-      await queryClient.invalidateQueries({ queryKey: ['stats'] })
-      return id
-    } catch {
-      pushToast("Couldn't record this play. Check your connection and try again.", 'error')
-      return null
-    }
-  }, {
-    // Once the song ends, record how much of it was really heard. Quiet on
-    // failure: the play itself is already counted.
-    update: async (id, progress, keepalive) => {
-      try {
-        await updatePlay(id, progress, keepalive)
-        if (!keepalive) await queryClient.invalidateQueries({ queryKey: ['stats'] })
-      } catch {
-        /* the play stays with the time heard when it was recorded */
-      }
-    },
-  }), [pushToast, queryClient])
+  const userId = useAuthStore((s) => s.me?.id)
+  useEffect(() => {
+    if (!userId) return
+    return startOutbox(userId, {
+      onPlaysSent: () => void queryClient.invalidateQueries({ queryKey: ['stats'] }),
+      onPlaysRejected: () => pushToast("The server didn't accept a play, so it won't be counted.", 'error'),
+    })
+  }, [userId, pushToast, queryClient])
+  useEffect(() => startPlayTracker(engine, queuePlay, { update: queuePlayProgress }), [])
   // Taste signals: how every started track ended (finished / skipped / stopped).
-  useEffect(() => startListenTracker(engine), [])
+  useEffect(() => startListenTracker(engine, queueListen), [])
   useEffect(() => startRadioRefill(engine), [])
   useEffect(() => startDJWatcher(engine), [])
   useEffect(() => startNowPlaying(engine), [])
