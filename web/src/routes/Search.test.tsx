@@ -302,6 +302,33 @@ describe('Search (blended results)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('a filter tab asks the sources for its own kind', async () => {
+    const streams: { url: string; onmessage?: (ev: { data: string }) => void; onerror?: () => void }[] = []
+    vi.stubGlobal('EventSource', class {
+      url: string
+      constructor(url: string) { this.url = url; streams.push(this) }
+      close() {}
+    } as unknown as typeof EventSource)
+
+    render(wrap(<Search />))
+    fireEvent.change(screen.getByPlaceholderText(/search your library/i), { target: { value: 'found' } })
+    await waitFor(() => expect(streams.at(-1)?.url).toContain('type=track'))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Artists' }))
+    await waitFor(() => expect(streams.at(-1)?.url).toContain('type=artist'))
+    act(() => streams.at(-1)!.onmessage?.({
+      data: JSON.stringify({ source: 'deezer', status: 'ok', results: [{ source: 'deezer', externalId: '7', title: 'Online Artist', artist: 'Online Artist', album: '', durationMs: 0, type: 'artist' }] }),
+    }))
+    expect(await screen.findByRole('button', { name: 'Online Artist' })).toBeInTheDocument()
+
+    // Nothing of this kind anywhere: say so instead of a blank page.
+    fireEvent.click(screen.getByRole('tab', { name: 'Playlists' }))
+    await waitFor(() => expect(streams.at(-1)?.url).toContain('type=playlist'))
+    act(() => streams.at(-1)!.onerror?.())
+    expect(await screen.findByText('No results')).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it('selecting the Albums filter hides both library and external song rows', async () => {
     let inst: { onmessage: ((ev: { data: string }) => void) | null; onerror: (() => void) | null; close(): void } | null = null
     class StubES {
