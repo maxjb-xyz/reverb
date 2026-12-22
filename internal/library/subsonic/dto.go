@@ -86,6 +86,7 @@ type childDTO struct {
 		Name string `json:"name"`
 	} `json:"genres"` // OpenSubsonic: every genre tag; classic servers only send Genre
 	Created string `json:"created"` // ISO-8601 time the file was added
+	Size    int64  `json:"size"`    // bytes
 }
 
 type albumDTO struct {
