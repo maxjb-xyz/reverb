@@ -99,6 +99,8 @@ type Service struct {
 	running bool
 	lastAt  int64
 	lastErr string
+	// partial: the last run met a library still being scanned for the first time.
+	partial bool
 	// The library is known to have changed staleWant times; the index has
 	// caught up with staleHave of them.
 	staleWant, staleHave int64
@@ -201,7 +203,10 @@ func (s *Service) Run(ctx context.Context) error {
 	s.mu.Unlock()
 
 	err := s.rebuild(ctx)
-	if err == nil {
+	partial := errors.Is(err, errPartial)
+	if partial {
+		err = nil
+	} else if err == nil {
 		if s.onIndexed != nil {
 			s.onIndexed()
 		}
@@ -214,6 +219,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 	s.mu.Lock()
 	s.running = false
+	s.partial = partial
 	if err != nil {
 		s.lastErr = err.Error()
 	} else {
@@ -420,20 +426,34 @@ func (s *Service) Start(ctx context.Context, libraryChanged <-chan struct{}, ini
 			timer.Reset(d)
 		}
 		stamp := ""
+		poll := time.NewTicker(s.opt.PollEvery)
+		defer poll.Stop()
 		run := func() {
 			stamp = s.scanStamp(ctx)
 			err := s.Run(ctx)
 			if err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
 				log.Printf("libindex: %v", err)
 			}
-			if err != nil && s.Stale() {
+			switch {
+			case errors.Is(err, ErrBusy):
+				// A run somebody asked for is going on. It may have started
+				// before whatever this one was for, so come back after it.
+				arm(s.opt.ChangeDelay)
+			case err != nil && s.Stale():
 				arm(time.Minute)
+			}
+			// Until the first scan is over, look for its end more often.
+			s.mu.Lock()
+			partial := s.partial
+			s.mu.Unlock()
+			if partial {
+				poll.Reset(min(s.opt.ChangeDelay, s.opt.PollEvery))
+			} else {
+				poll.Reset(s.opt.PollEvery)
 			}
 		}
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
-		poll := time.NewTicker(s.opt.PollEvery)
-		defer poll.Stop()
 		for {
 			select {
 			case <-ctx.Done():

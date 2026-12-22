@@ -47,6 +47,16 @@ func (s *Server) currentSettings(r *http.Request) settingsDTO {
 	return out
 }
 
+// handleGetAppearance serves GET /settings/appearance: how the app looks, for
+// every signed-in user. Add nothing here that only managers may see.
+func (s *Server) handleGetAppearance(w http.ResponseWriter, r *http.Request) {
+	cur := s.currentSettings(r)
+	writeJSON(w, http.StatusOK, struct {
+		AccentColor       string `json:"accentColor"`
+		DynamicBackground bool   `json:"dynamicBackground"`
+	}{cur.AccentColor, cur.DynamicBackground})
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.currentSettings(r))
 }

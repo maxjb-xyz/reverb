@@ -995,3 +995,27 @@ func TestDownloadReqFromItemTrackKind(t *testing.T) {
 		t.Fatalf("empty Kind: want Granularity=%q, got %q", core.GranularityTrack, got2.Granularity)
 	}
 }
+
+func TestRequestNeedsAnItem(t *testing.T) {
+	mgr := newFakeManager()
+	st, srv, owner := requestTestServer(t, mgr)
+	for _, body := range []string{
+		`{}`,
+		`{"source":"deezer","externalId":"1"}`,
+		`{"source":"deezer","title":"Halo"}`,
+		`{"externalId":"1","title":"Halo"}`,
+		`{"source":" ","externalId":"1","title":"Halo"}`,
+	} {
+		if rec := doReq(t, srv, owner, http.MethodPost, "/api/v1/requests", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want 400", body, rec.Code, rec.Body)
+		}
+	}
+	rec := doReq(t, srv, owner, http.MethodPost, "/api/v1/requests/batch", `{"items":[{},`+reqItem+`]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	var n int
+	if err := st.DB().QueryRow(`SELECT count(*) FROM requests`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d requests stored (err %v), want the one real one", n, err)
+	}
+}

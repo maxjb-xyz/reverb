@@ -31,3 +31,10 @@ DELETE FROM sessions WHERE id = ? AND user_id = ?;
 
 -- name: DeleteSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = ?;
+
+-- name: SessionLive :one
+-- Whether a session is still signed in and its account is enabled.
+SELECT EXISTS (
+  SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+  WHERE s.id = ? AND s.expires_at >= ? AND u.disabled = 0
+);

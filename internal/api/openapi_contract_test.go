@@ -107,6 +107,7 @@ var specCalls = []specCall{
 
 	// Settings and adapters.
 	{op: "getSettings", path: "/settings"},
+	{op: "getAppearance", path: "/settings/appearance", as: "bob"},
 	{op: "updateSettings", path: "/settings", body: `{"accentColor":"#ff8800","dynamicBackground":true,"maxPendingRequestsPerUser":5}`},
 	{op: "listAdapterTypes", path: "/adapters/available"},
 	{op: "createAdapter", path: "/adapters", want: 201, body: `{"type":"search","name":"fake","enabled":true,"priority":1,"config":{"url":"http://x","token":"t"}}`, keep: "adapter=data.id"},
@@ -684,6 +685,7 @@ func TestSpecMatchesSocketMessages(t *testing.T) {
 		{Topic: download.TopicRemoved, Payload: core.DownloadRemovedEvent{JobIDs: []string{"j"}}},
 		{Topic: libindex.TopicIndexed, Payload: struct{}{}},
 		{Topic: request.TopicUpdated, Payload: core.RequestEvent{Request: core.Request{ID: "r", RequestedBy: e.vars["ownerID"], Status: "denied"}, TargetUserID: e.vars["ownerID"]}},
+		{Topic: request.TopicCanceled, Payload: core.RequestEvent{Request: core.Request{ID: "r", RequestedBy: e.vars["ownerID"], Status: "pending"}}},
 		notification.NewEvent(core.Notification{ID: "n", UserID: e.vars["ownerID"], Type: "request.approved", Title: "T", CreatedAt: 1}),
 	} {
 		e.bus.Publish(ev)

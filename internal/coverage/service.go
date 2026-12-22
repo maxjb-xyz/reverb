@@ -144,12 +144,15 @@ func (s *Service) ArtistDetail(ctx context.Context, source, id string) (core.Art
 	} else {
 		extID = id
 	}
-	if extID == "" {
+	ownOnly := func() core.ArtistDetail {
 		// Degrade: show library-owned albums as full.
 		det.Resolved = false
 		det.Albums = s.libraryAlbumsAsSkeleton(ctx, libArtistID)
 		det.LibraryAlbums = s.libraryAlbumsByArtistName(ctx, det.Name)
-		return det, nil
+		return det
+	}
+	if extID == "" {
+		return ownOnly(), nil
 	}
 	src, err := s.source(externalSource)
 	if err != nil {
@@ -166,6 +169,11 @@ func (s *Service) ArtistDetail(ctx context.Context, source, id string) (core.Art
 	}
 	albums, err := s.discography(ctx, externalSource, extID)
 	if err != nil {
+		if source == "library" {
+			log.Printf("coverage: %s discography of artist %s: %v", externalSource, extID, err)
+			det.ExternalArtistID = ""
+			return ownOnly(), nil
+		}
 		return det, err
 	}
 	det.Albums = Canonicalize(albums)
@@ -437,6 +445,30 @@ func (s *Service) resolveExternalAlbum(ctx context.Context, source string, al co
 	return "", false
 }
 
+// onlineAlbum returns the default source's version of a library album, with the
+// songs the library lacks. False when the source has none or can't be asked.
+func (s *Service) onlineAlbum(ctx context.Context, al core.Album) (core.AlbumDetail, bool) {
+	extID, ok := s.resolveExternalAlbum(ctx, s.defaultSource, al)
+	if !ok {
+		return core.AlbumDetail{}, false
+	}
+	src, err := s.source(s.defaultSource)
+	if err != nil {
+		return core.AlbumDetail{}, false
+	}
+	full, err := src.GetAlbum(ctx, extID)
+	if err != nil {
+		log.Printf("coverage: %s album %s for library album %s: %v", s.defaultSource, extID, al.ID, err)
+		return core.AlbumDetail{}, false
+	}
+	det, err := s.albumDetailFromExternal(ctx, full)
+	if err != nil {
+		log.Printf("coverage: match %s album %s: %v", s.defaultSource, extID, err)
+		return core.AlbumDetail{}, false
+	}
+	return det, true
+}
+
 // AlbumDetail returns per-track ownership for an album. Library routes use the
 // default configured source; external routes use their explicit source.
 func (s *Service) AlbumDetail(ctx context.Context, source, id string) (core.AlbumDetail, error) {
@@ -445,20 +477,7 @@ func (s *Service) AlbumDetail(ctx context.Context, source, id string) (core.Albu
 		if err != nil {
 			return core.AlbumDetail{}, err
 		}
-		extID, ok := s.resolveExternalAlbum(ctx, s.defaultSource, al)
-		if ok {
-			src, srcErr := s.source(s.defaultSource)
-			if srcErr != nil {
-				return core.AlbumDetail{}, srcErr
-			}
-			full, fErr := src.GetAlbum(ctx, extID)
-			if fErr != nil {
-				return core.AlbumDetail{}, fErr
-			}
-			det, dErr := s.albumDetailFromExternal(ctx, full)
-			if dErr != nil {
-				return core.AlbumDetail{}, dErr
-			}
+		if det, ok := s.onlineAlbum(ctx, al); ok {
 			// Override with library-authoritative metadata.
 			det.Source = "library"
 			det.ID = al.ID
@@ -471,7 +490,7 @@ func (s *Service) AlbumDetail(ctx context.Context, source, id string) (core.Albu
 			det.CoverURL = ""
 			return det, nil
 		}
-		// Fallback: no external match — return all library tracks as owned.
+		// Fallback: no external match, or the source failed — return all library tracks as owned.
 		det := core.AlbumDetail{
 			Source: "library", ID: al.ID, Name: al.Name, Artist: al.Artist, ArtistID: al.ArtistID,
 			CoverArtID: al.CoverArtID, Year: al.Year, LibraryAlbumID: al.ID,

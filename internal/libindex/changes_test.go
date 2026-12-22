@@ -520,3 +520,81 @@ func TestFillReplayGain(t *testing.T) {
 		t.Fatal("filled a track it shouldn't have")
 	}
 }
+
+func TestRun_AScanUnderWayIsNotAWholeLibrary(t *testing.T) {
+	ctx := context.Background()
+	ready := func(e *env) bool {
+		t.Helper()
+		_, ok, err := e.svc.Search(ctx, "first", nil, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for name, scan := range map[string]core.ScanStatus{
+		"scanning":               {Scanning: true, Count: 1},
+		"not scanned yet":        {},
+		"not scanned, zero time": {LastScan: "0001-01-01T00:00:00Z"},
+	} {
+		e := newEnv(t)
+		e.lib.scan = scan
+		if scan.Scanning {
+			e.set(song("t1", "first", "X", "A")) // the part found so far
+		}
+		e.run(t)
+		if ready(e) {
+			t.Errorf("%s: the index says it is complete", name)
+		}
+		e.lib.scan = core.ScanStatus{Count: 2, LastScan: "2027-01-01T00:00:00Z"}
+		e.set(song("t1", "first", "X", "A"), song("t2", "second", "X", "A"))
+		e.run(t)
+		if !ready(e) {
+			t.Errorf("%s: not complete after the scan", name)
+		}
+		// Later scans don't hide the index again.
+		e.lib.scan.Scanning = true
+		e.run(t)
+		if !ready(e) {
+			t.Errorf("%s: a later scan hides the index", name)
+		}
+	}
+	// The scan ended while the library was being walked.
+	e := newEnv(t)
+	e.lib.scan.Scanning = true
+	e.set(song("t1", "first", "X", "A"))
+	e.lib.onWalk = func(int) { e.lib.scan = core.ScanStatus{Count: 9, LastScan: "2027-01-01T00:00:00Z"} }
+	e.run(t)
+	if ready(e) {
+		t.Error("the start of the walk missed what was scanned later")
+	}
+	// A library that was scanned and is empty is complete.
+	e = newEnv(t)
+	e.lib.scan.LastScan = "2027-01-01T00:00:00Z"
+	e.run(t)
+	if !ready(e) {
+		t.Error("an empty library is never complete")
+	}
+}
+
+func TestStart_IndexesSoonAfterTheFirstScan(t *testing.T) {
+	e := newEnv(t)
+	e.svc.opt.ChangeDelay, e.svc.opt.PollEvery = 20*time.Millisecond, time.Hour
+	e.lib.scan.Scanning = true
+	ctx, cancel := context.WithCancel(context.Background())
+	e.svc.Start(ctx, nil, 0, time.Hour)
+	t.Cleanup(func() { cancel(); time.Sleep(100 * time.Millisecond) })
+	walks := func() int { e.lib.mu.Lock(); defer e.lib.mu.Unlock(); return e.lib.walks }
+	waitFor(t, "a first walk", func() bool { return walks() > 0 })
+	time.Sleep(200 * time.Millisecond)
+	if n := walks(); n > 2 {
+		t.Errorf("walked %d times during the scan", n)
+	}
+	e.lib.mu.Lock()
+	e.lib.scan = core.ScanStatus{Count: 1, LastScan: "2027-01-01T00:00:00Z"}
+	e.set(song("t1", "first", "X", "A"))
+	e.lib.mu.Unlock()
+	waitFor(t, "the scanned library", func() bool {
+		r, ok, err := e.svc.Search(ctx, "first", nil, 0, 0)
+		return ok && err == nil && len(r.Tracks) == 1
+	})
+}

@@ -128,6 +128,10 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 		if writePasswordPolicyError(w, err) {
 			return
 		}
+		if errors.Is(err, auth.ErrUserNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not reset password"})
 		return
 	}

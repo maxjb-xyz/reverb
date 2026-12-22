@@ -960,12 +960,13 @@ func (q *Queries) UpsertFollowPrefs(ctx context.Context, arg UpsertFollowPrefsPa
 	return err
 }
 
-const upsertFollowedArtistSource = `-- name: UpsertFollowedArtistSource :exec
+const upsertFollowedArtistSource = `-- name: UpsertFollowedArtistSource :execrows
 INSERT INTO followed_artist_sources (artist_id, source, external_id, checked_at, next_check_at, failures)
 VALUES (?,?,?,?,?,?)
 ON CONFLICT (artist_id, source) DO UPDATE SET
   external_id = excluded.external_id, checked_at = excluded.checked_at,
   next_check_at = excluded.next_check_at, failures = excluded.failures
+WHERE followed_artist_sources.external_id IN ('', excluded.external_id)
 `
 
 type UpsertFollowedArtistSourceParams struct {
@@ -977,8 +978,10 @@ type UpsertFollowedArtistSourceParams struct {
 	Failures    int64  `json:"failures"`
 }
 
-func (q *Queries) UpsertFollowedArtistSource(ctx context.Context, arg UpsertFollowedArtistSourceParams) error {
-	_, err := q.db.ExecContext(ctx, upsertFollowedArtistSource,
+// Changes nothing if somebody's follow linked the artist to another id since
+// the row was read: a check can take minutes.
+func (q *Queries) UpsertFollowedArtistSource(ctx context.Context, arg UpsertFollowedArtistSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, upsertFollowedArtistSource,
 		arg.ArtistID,
 		arg.Source,
 		arg.ExternalID,
@@ -986,5 +989,8 @@ func (q *Queries) UpsertFollowedArtistSource(ctx context.Context, arg UpsertFoll
 		arg.NextCheckAt,
 		arg.Failures,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

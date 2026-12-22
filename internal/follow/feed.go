@@ -28,8 +28,9 @@ type Release struct {
 }
 
 // sameRelease reports whether two rows of one artist are the same release: one
-// title of one kind, or two sources that only disagree about the kind. Kinds
-// aside, days apart it may be a single and the album named after it.
+// title of one kind, one entry whose source changed its mind about the kind, or
+// two sources that only disagree about it. Kinds aside, days apart it may be a
+// single and the album named after it, and a source that lists both means both.
 func sameRelease(a, b db.ArtistRelease) bool {
 	if a.TitleKey != b.TitleKey {
 		return false
@@ -37,9 +38,30 @@ func sameRelease(a, b db.ArtistRelease) bool {
 	if a.Kind == b.Kind {
 		return true
 	}
+	if a.Source == b.Source && a.ExternalID != b.ExternalID {
+		return false
+	}
 	x, errX := time.Parse(time.DateOnly, a.ReleaseDate)
 	y, errY := time.Parse(time.DateOnly, b.ReleaseDate)
 	return errX == nil && errY == nil && x.Sub(y).Abs() <= 7*24*time.Hour
+}
+
+type releaseTitle struct{ artist, source, title string }
+
+// listsBoth finds the titles a source lists both as a single and as an album.
+// It tells the two apart, so neither is another source's odd label for the other.
+func listsBoth(rows []db.ArtistRelease) map[releaseTitle]bool {
+	first := map[releaseTitle]db.ArtistRelease{}
+	both := map[releaseTitle]bool{}
+	for _, r := range rows {
+		k := releaseTitle{r.ArtistID, r.Source, r.TitleKey}
+		if f, ok := first[k]; !ok {
+			first[k] = r
+		} else if f.Kind != r.Kind && f.ExternalID != r.ExternalID {
+			both[k] = true
+		}
+	}
+	return both
 }
 
 // NewReleases returns what the artists userID follows released lately, newest
@@ -61,6 +83,11 @@ func (s *Service) NewReleases(ctx context.Context, userID string, limit int) ([]
 		row         db.ArtistRelease
 		artist, key string
 	}
+	all := make([]db.ArtistRelease, len(rows))
+	for i, r := range rows {
+		all[i] = db.ArtistRelease{ArtistID: r.ArtistID, Source: r.Source, Kind: r.Kind, TitleKey: r.TitleKey, ExternalID: r.ExternalID}
+	}
+	both := listsBoth(all)
 	var picked []entry
 next:
 	for _, r := range rows {
@@ -71,12 +98,19 @@ next:
 			ArtistID: r.ArtistID, Source: r.Source, Kind: r.Kind, TitleKey: r.TitleKey, ExternalID: r.ExternalID, Name: r.Name,
 			CoverUrl: r.CoverUrl, ReleaseDate: r.ReleaseDate, TotalTracks: r.TotalTracks, State: r.State, FirstSeenAt: r.FirstSeenAt,
 		}}
-		for i, p := range picked {
-			if p.row.ArtistID == r.ArtistID && sameRelease(p.row, e.row) {
-				if rank[r.Source] < rank[p.row.Source] {
-					picked[i] = e
+		// The same kind first: next to a single and an album of one name, another
+		// source's album is that album.
+		for _, sameKind := range []bool{true, false} {
+			if !sameKind && both[releaseTitle{r.ArtistID, r.Source, r.TitleKey}] {
+				break
+			}
+			for i, p := range picked {
+				if p.row.ArtistID == r.ArtistID && (p.row.Kind == r.Kind) == sameKind && sameRelease(p.row, e.row) {
+					if rank[r.Source] < rank[p.row.Source] {
+						picked[i] = e
+					}
+					continue next
 				}
-				continue next
 			}
 		}
 		picked = append(picked, e)

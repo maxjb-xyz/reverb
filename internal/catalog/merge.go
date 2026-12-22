@@ -108,16 +108,28 @@ func (s *Service) repointLikes(ctx context.Context, winner, loser string) error 
 // merge consolidates the loser entity into the winner in one logical operation:
 //  1. Repoints all stored canonical-id references via repointCanonicalRefs.
 //  2. Deletes the loser entity.
+//
+// It is one transaction: a likes sync in between would otherwise miss the
+// change, and a failure would leave a user's history split over two ids.
 func (s *Service) merge(ctx context.Context, loser, winner string) error {
 	if loser == winner {
 		return nil
 	}
-
-	if err := s.repointCanonicalRefs(ctx, winner, loser); err != nil {
-		return err
+	move := func(s *Service) error {
+		if err := s.repointCanonicalRefs(ctx, winner, loser); err != nil {
+			return err
+		}
+		return s.q.DeleteCatalogEntity(ctx, loser)
 	}
-
-	return s.q.DeleteCatalogEntity(ctx, loser)
+	t, ok := s.q.(interface {
+		InTx(ctx context.Context, fn func(*db.Queries) error) error
+	})
+	if !ok {
+		return move(s)
+	}
+	return t.InTx(ctx, func(q *db.Queries) error {
+		return move(&Service{q: q, now: s.now, idgen: s.idgen})
+	})
 }
 
 // repointBindingsPreferWinner moves loser's backend_binding rows to winner.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func newLifecycleEnv(t *testing.T, recheck time.Duration) *lifecycleEnv {
 	}), nil, nil)
 	t.Cleanup(e.hub.Wait)
 	e.srv = NewServer(Deps{
-		Auth: e.auth, Events: e.bus, Playback: e.hub,
+		Auth: e.auth, Events: e.bus, Playback: e.hub, Adapters: st.Q(),
 		Search: registry.NewRegistry("search"), Downloader: registry.NewRegistry("downloader"),
 	})
 	e.srv.wsRecheckEvery = recheck
@@ -258,5 +259,56 @@ func TestDisablingStopsADeviceWithoutASession(t *testing.T) {
 	case <-conn.Done():
 	case <-time.After(time.Second):
 		t.Fatal("the device kept playing")
+	}
+}
+
+func TestResetPasswordOfUnknownUserIs404(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	rec := send(e.srv, http.MethodPost, "/api/v1/users/nobody/password", `{"password":"other12345"}`, withBearer(e.admin))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("= %d %s, want 404", rec.Code, rec.Body)
+	}
+}
+
+// A withdrawn request reaches the people who saw it: managers and the one who asked.
+func TestSocketSaysWhenARequestIsCanceled(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	bob, boss := dialDevice(t, ctx, e.hs, e.token, "phone"), dialDevice(t, ctx, e.hs, e.admin, "desk")
+	readUntil(t, ctx, bob, isSession)
+	readUntil(t, ctx, boss, isSession)
+	canceled := func(by string) events.Event {
+		return events.Event{Topic: request.TopicCanceled, Payload: core.RequestEvent{Request: core.Request{ID: "of-" + by, RequestedBy: by}}}
+	}
+	e.bus.Publish(canceled("someone"))
+	readUntil(t, ctx, boss, func(f wsFrame) bool { return f.Type == request.TopicCanceled })
+	e.bus.Publish(canceled(e.bob))
+	readUntil(t, ctx, bob, func(f wsFrame) bool {
+		if strings.Contains(string(f.Payload), "of-someone") {
+			t.Fatal("bob was told about somebody else's request")
+		}
+		return f.Type == request.TopicCanceled
+	})
+}
+
+// Everybody sees the look of the server, and nothing else of its settings.
+func TestAppearanceIsForEverySignedInUser(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	if rec := send(e.srv, http.MethodPut, "/api/v1/settings", `{"accentColor":"#00ff88","dynamicBackground":false}`, withBearer(e.admin)); rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	rec := send(e.srv, http.MethodGet, "/api/v1/settings/appearance", "", withBearer(e.token))
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != 200 || got != `{"accentColor":"#00ff88","dynamicBackground":false}` {
+		t.Errorf("appearance = %d %s", rec.Code, got)
+	}
+	if rec := send(e.srv, http.MethodGet, "/api/v1/settings/appearance", "", nil); rec.Code != 401 {
+		t.Errorf("signed out = %d, want 401", rec.Code)
+	}
+	if rec := send(e.srv, http.MethodGet, "/api/v1/settings", "", withBearer(e.token)); rec.Code != 403 {
+		t.Errorf("all settings = %d, want 403", rec.Code)
+	}
+	if rec := send(e.srv, http.MethodPut, "/api/v1/settings", `{"accentColor":"#000000"}`, withBearer(e.token)); rec.Code != 403 {
+		t.Errorf("write = %d, want 403", rec.Code)
 	}
 }

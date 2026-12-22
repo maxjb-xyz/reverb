@@ -172,7 +172,7 @@ func (s *Server) handleLibraryArtist(w http.ResponseWriter, r *http.Request) {
 	}
 	ar, err := lib.GetArtist(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeLibraryError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, ar)
@@ -185,7 +185,7 @@ func (s *Server) handleLibraryAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	al, err := lib.GetAlbum(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeLibraryError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, al)

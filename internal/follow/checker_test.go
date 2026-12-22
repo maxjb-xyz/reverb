@@ -184,6 +184,55 @@ func TestSingleAndAlbumOfOneNameAreBothNews(t *testing.T) {
 	}
 }
 
+func TestSingleAndAlbumOfOneNameInOneWeekAreBothNews(t *testing.T) {
+	for _, first := range []string{"deezer", "spotify"} { // the preferred source
+		dz, sp := newSource("deezer"), newSource("spotify")
+		dz.artist("1", "Zed", album("Old", "2010-01-01"))
+		sp.artist("s1", "Zed", album("Old", "2010-01-01"))
+		srcs := []*fakeSource{dz, sp}
+		if first == "spotify" {
+			srcs = []*fakeSource{sp, dz}
+		}
+		w := newWorld(t, srcs...)
+		w.follow("ann", "deezer", "1")
+		w.run()
+		w.day() // both sources have a baseline now
+		song, record := single("Title", "2027-03-12"), album("Title", "2027-03-12")
+		song.ExternalID, record.ExternalID = "11", "12"
+		dz.add("1", song, record)
+		sp.add("s1", album("Title", "2027-03-12"))
+		w.day()
+		if len(w.bus.sent) != 1 || w.bus.sent[0].Notification.Data.ReleaseCount != 2 {
+			t.Fatalf("%s: sent = %+v", first, w.bus.sent)
+		}
+		kinds := map[string]int{}
+		for _, r := range w.feed("ann") {
+			kinds[r.Kind]++
+		}
+		if kinds["single"] != 1 || kinds["album"] != 1 {
+			t.Fatalf("%s: feed = %v", first, kinds)
+		}
+	}
+}
+
+// A source that moves a release from single to album has nothing new to tell.
+func TestReleaseWhoseKindChangesIsNotNewsAgain(t *testing.T) {
+	w, dz := followed(t, album("Old", "2010-01-01"))
+	rel := single("Title", "2027-03-11")
+	rel.ExternalID = "11"
+	dz.artist("1", "Zed", album("Old", "2010-01-01"), rel)
+	w.day()
+	rel.Kind = "album"
+	dz.artist("1", "Zed", album("Old", "2010-01-01"), rel)
+	w.day()
+	if n := len(w.notes("ann")); n != 1 {
+		t.Fatalf("%d notifications, want 1", n)
+	}
+	if rels := w.feed("ann"); len(rels) != 1 {
+		t.Fatalf("feed = %+v", rels)
+	}
+}
+
 func TestSameReleaseOnTwoSourcesAlertsOnce(t *testing.T) {
 	dz, sp := newSource("deezer"), newSource("spotify")
 	dz.artist("1", "Zed", album("Old", "2010-01-01"))
@@ -494,3 +543,28 @@ func TestStartChecksSoonAfterAFollow(t *testing.T) {
 
 var _ Source = (*fakeSource)(nil)
 var _ coverage.DiscoSource = (*fakeSource)(nil)
+
+func TestFollowDuringACheckKeepsItsLink(t *testing.T) {
+	dz, sp := newSource("deezer"), newSource("spotify")
+	dz.artist("1", "Zed", album("Old", "2010-01-01"))
+	sp.artist("s1", "Zed", album("Old", "2010-01-01"))
+	order := sp.order
+	sp.order = nil // search doesn't find them there
+	w := newWorld(t, dz, sp)
+	w.follow("ann", "deezer", "1")
+	sp.onFind = func() {
+		sp.onFind = nil
+		w.follow("bob", "spotify", "s1")
+	}
+	w.run()
+	w.now = w.now.Add(2 * time.Hour)
+	w.run()
+	if sp.onFind != nil {
+		t.Fatal("nobody searched")
+	}
+	sp.order = order
+	row, err := w.st.Q().GetFollowedArtistByExternal(context.Background(), db.GetFollowedArtistByExternalParams{Source: "spotify", ExternalID: "s1"})
+	if err != nil || row.Name != "Zed" {
+		t.Fatalf("bob's link is gone: %+v %v", row, err)
+	}
+}

@@ -15,6 +15,7 @@ type LibraryAdapter interface {
 	registry.Plugin
 
 	Search(ctx context.Context, q string, types []core.EntityType) (core.SearchResults, error)
+	// GetArtist and GetAlbum answer an unknown id with core.ErrLibraryItemNotFound.
 	GetArtist(ctx context.Context, id string) (core.Artist, error)
 	GetAlbum(ctx context.Context, id string) (core.Album, error)
 	GetPlaylists(ctx context.Context) ([]core.Playlist, error)

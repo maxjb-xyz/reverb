@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/auth"
+	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
@@ -131,6 +132,41 @@ func TestSignedLinksWorkWithoutASession(t *testing.T) {
 	}
 }
 
+// idLibrary remembers which ids it was asked for.
+type idLibrary struct {
+	*fakeLibrary
+	asked []string
+}
+
+func (l *idLibrary) Stream(ctx context.Context, id string, o core.StreamOpts, rng string) (core.StreamHandle, error) {
+	l.asked = append(l.asked, id)
+	return l.fakeLibrary.Stream(ctx, id, o, rng)
+}
+
+func (l *idLibrary) CoverArt(ctx context.Context, id string, size int) (core.CoverArt, error) {
+	l.asked = append(l.asked, id)
+	return l.fakeLibrary.CoverArt(ctx, id, size)
+}
+
+func TestSignedLinksReachTheExactID(t *testing.T) {
+	f := newSignFixture(t)
+	lib := &idLibrary{fakeLibrary: &fakeLibrary{}}
+	f.srv = NewServer(Deps{
+		Auth: f.auth, Adapters: f.st.Q(), Library: lib,
+		Search: registry.NewRegistry("search"), Downloader: registry.NewRegistry("downloader"),
+	})
+	for _, id := range []string{"a/b", "a%2Fb", "100%", "x;y,z", "../me", "é?#", "a+b c"} {
+		for _, kind := range []string{"stream", "cover"} {
+			lib.asked = nil
+			item, _ := json.Marshal(map[string]string{"kind": kind, "id": id})
+			link := f.sign(t, string(item))[0]
+			if c := code(f.srv, link); c != 200 || len(lib.asked) != 1 || lib.asked[0] != id {
+				t.Errorf("%s %q: %d, library asked for %q", kind, id, c, lib.asked)
+			}
+		}
+	}
+}
+
 func TestSignedLinkCannotBeChanged(t *testing.T) {
 	f := newSignFixture(t)
 	link := f.sign(t, `{"kind":"stream","id":"t1","quality":"low"}`)[0]
@@ -150,7 +186,7 @@ func TestSignedLinkCannotBeChanged(t *testing.T) {
 		"other kind":      strings.Replace(link, "/stream/", "/cover/", 1),
 		"other quality":   with("quality", "original"),
 		"later expiry":    with("exp", "99999999999"),
-		"other user":      with("u", "someone"),
+		"other session":   with("s", "someone"),
 		"extra parameter": link + "&size=1",
 		"repeated value":  link + "&quality=high",
 		"no quality":      without("quality"),
@@ -174,7 +210,7 @@ func TestSignatureOpensNothingElse(t *testing.T) {
 		}
 		// Even a signature that is right for the path.
 		secret, _ := f.srv.signer.key(context.Background(), false)
-		q := url.Values{"u": {f.userID}, "exp": {"99999999999"}}
+		q := url.Values{"s": {u.Query().Get("s")}, "exp": {"99999999999"}}
 		q.Set("sig", base64.RawURLEncoding.EncodeToString(mediaMAC(secret, target, q)))
 		if c := code(f.srv, target+"?"+q.Encode()); c != 401 {
 			t.Errorf("%s with its own signature: %d", p, c)
@@ -214,18 +250,63 @@ func TestSignedLinkDiesWithTheAccount(t *testing.T) {
 	if err := f.auth.SetUserDisabled(ctx, f.userID, false); err != nil {
 		t.Fatal(err)
 	}
-	if c := code(f.srv, link); c != 200 {
+	// Disabling ended the session, and enabling doesn't bring it back.
+	if c := code(f.srv, link); c != 401 {
 		t.Fatalf("enabled again: %d", c)
 	}
-	// Rows that point at a user block deleting them; end the session first.
-	if err := f.auth.LogoutAll(ctx, f.userID, ""); err != nil {
+	tok, err := f.auth.CreateSession(ctx, f.userID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	f.user = &http.Cookie{Name: sessionCookie, Value: tok}
+	link = f.sign(t, `{"kind":"stream","id":"t1"}`)[0]
+	if c := code(f.srv, link); c != 200 {
+		t.Fatalf("new session: %d", c)
 	}
 	if err := f.auth.DeleteUser(ctx, f.userID); err != nil {
 		t.Fatal(err)
 	}
 	if c := code(f.srv, link); c != 401 {
 		t.Fatalf("deleted user: %d", c)
+	}
+}
+
+func TestSignedLinkDiesWithItsSession(t *testing.T) {
+	ctx := context.Background()
+	for name, end := range map[string]func(*signFixture) error{
+		"password reset":      func(f *signFixture) error { return f.auth.AdminSetPassword(ctx, f.userID, "newpass123") },
+		"sign out everywhere": func(f *signFixture) error { return f.auth.LogoutAll(ctx, f.userID, "") },
+		"sign out": func(f *signFixture) error {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+			req.AddCookie(f.user)
+			f.srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSignFixture(t)
+			link := f.sign(t, `{"kind":"stream","id":"t1"}`)[0]
+			if c := code(f.srv, link); c != 200 {
+				t.Fatalf("before: %d", c)
+			}
+			if err := end(f); err != nil {
+				t.Fatal(err)
+			}
+			if c := code(f.srv, link); c != 401 {
+				t.Fatalf("after: %d, want 401", c)
+			}
+		})
+	}
+}
+
+func TestSignOutEverywhereKeepsTheCallersLinks(t *testing.T) {
+	f := newSignFixture(t)
+	link := f.sign(t, `{"kind":"stream","id":"t1"}`)[0]
+	if err := f.auth.LogoutAll(context.Background(), f.userID, f.user.Value); err != nil {
+		t.Fatal(err)
+	}
+	if c := code(f.srv, link); c != 200 {
+		t.Fatalf("link of the session that stays: %d", c)
 	}
 }
 
@@ -256,7 +337,7 @@ func TestSignMediaRejectsBadRequests(t *testing.T) {
 func TestSigningKeyStaysPrivateAndStable(t *testing.T) {
 	f := newSignFixture(t)
 	// Checking a link must not create a key.
-	if c := code(f.srv, "/api/v1/stream/t1?sig=AAAA&exp=99999999999&u="+f.userID); c != 401 {
+	if c := code(f.srv, "/api/v1/stream/t1?sig=AAAA&exp=99999999999&s=x"); c != 401 {
 		t.Fatalf("forged link: %d", c)
 	}
 	ctx := context.Background()

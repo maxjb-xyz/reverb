@@ -58,12 +58,15 @@ SELECT * FROM followed_artist_sources WHERE artist_id = ? AND source = ?;
 -- name: ListFollowedArtistSources :many
 SELECT * FROM followed_artist_sources WHERE artist_id IN (sqlc.slice('ids')) ORDER BY source;
 
--- name: UpsertFollowedArtistSource :exec
+-- name: UpsertFollowedArtistSource :execrows
+-- Changes nothing if somebody's follow linked the artist to another id since
+-- the row was read: a check can take minutes.
 INSERT INTO followed_artist_sources (artist_id, source, external_id, checked_at, next_check_at, failures)
 VALUES (?,?,?,?,?,?)
 ON CONFLICT (artist_id, source) DO UPDATE SET
   external_id = excluded.external_id, checked_at = excluded.checked_at,
-  next_check_at = excluded.next_check_at, failures = excluded.failures;
+  next_check_at = excluded.next_check_at, failures = excluded.failures
+WHERE followed_artist_sources.external_id IN ('', excluded.external_id);
 
 -- name: ListArtistsDueForReleases :many
 -- Followed artists a source should be asked about now, longest waiting first.

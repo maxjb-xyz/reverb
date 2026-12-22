@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/maxjb-xyz/reverb/internal/auth"
@@ -18,6 +19,10 @@ import (
 // no download manager is configured.
 var errNoDownloader = errors.New("no downloader configured")
 
+// errNotAnItem is returned by createOneRequest for an item nobody could find
+// again.
+var errNotAnItem = errors.New("source, externalId and title are required")
+
 // errQuotaReached is returned by createOneRequest when the user has reached
 // their pending-request cap (max_pending_requests_per_user setting).
 var errQuotaReached = errors.New("pending request quota reached")
@@ -26,6 +31,10 @@ var errQuotaReached = errors.New("pending request quota reached")
 // Returns (req, created, err) where created is false when the request already
 // existed (dedup hit) and true when newly created (auto-approved+enqueued OR pending).
 func (s *Server) createOneRequest(ctx context.Context, cu auth.CurrentUser, item core.RequestItem) (core.Request, bool, error) {
+	if strings.TrimSpace(item.Source) == "" || strings.TrimSpace(item.ExternalID) == "" || strings.TrimSpace(item.Title) == "" {
+		return core.Request{}, false, errNotAnItem
+	}
+
 	// Quota enforcement: only applies to non-auto_approve users (their requests pend).
 	if !cu.Has("auto_approve") && s.deps.Adapters != nil {
 		cap := 0
@@ -91,6 +100,10 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 	cu, _ := currentUser(r)
 	req, _, err := s.createOneRequest(r.Context(), cu, item)
 	if err != nil {
+		if errors.Is(err, errNotAnItem) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, errNoDownloader) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return

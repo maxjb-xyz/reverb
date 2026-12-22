@@ -486,6 +486,7 @@ func main() {
 		// Keep where everyone was in their queue.
 		discordSvc.Stop()
 		playbackHub.Shutdown()
+		cancel() // stop the background jobs before the database closes
 		if bundle.Supervisor != nil {
 			return bundle.Supervisor.Shutdown(ctx)
 		}

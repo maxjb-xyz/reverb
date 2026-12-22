@@ -4,12 +4,12 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import App from './App'
-import { getSettings, applyAccent } from './lib/settingsApi'
+import { getAppearance, applyAccent } from './lib/settingsApi'
 import './index.css'
 
 // Best-effort: theme the app with the saved accent before the user notices.
-// Fails silently when logged out (settings is auth-gated) — the CSS default red wins.
-void getSettings()
+// Fails silently when logged out (the look is auth-gated) — the CSS default red wins.
+void getAppearance()
   .then((s) => applyAccent(s.accentColor))
   .catch(() => {})
 

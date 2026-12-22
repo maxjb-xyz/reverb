@@ -425,8 +425,11 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Artist" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The library has no such artist
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "502":
-          description: The library did not answer, or has no such artist
+          description: The library did not answer
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "503":
           description: No library configured
@@ -498,8 +501,11 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The library has no such album
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "502":
-          description: The library did not answer, or has no such album
+          description: The library did not answer
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "503":
           description: No library configured
@@ -808,8 +814,9 @@ paths:
       description: >-
         For players that can't send a cookie or header (AVPlayer, AirPlay, background
         downloads). A link works for that one stream or cover, for GET and HEAD, and for
-        nothing else. It lasts 6 hours, and stops at once if the account is disabled or
-        deleted. Changing any part of it breaks it. Treat links as secrets and keep them
+        nothing else. It lasts 6 hours, and stops at once when the session that asked for
+        it ends: signed out, password reset, or account disabled or deleted. Changing
+        any part of it breaks it. Treat links as secrets and keep them
         out of logs. Ids are not checked for existence.
       requestBody:
         required: true
@@ -1153,7 +1160,7 @@ paths:
           description: OK
           content: { application/json: { schema: { $ref: "#/components/schemas/Request" } } }
         "400":
-          description: Malformed body
+          description: Malformed body, or source, externalId or title is missing
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1189,7 +1196,7 @@ paths:
       tags: [requests]
       summary: Ask for several things
       operationId: createRequests
-      description: Needs request.
+      description: An item without source, externalId or title is skipped. Needs request.
       x-required-capabilities: [request]
       requestBody:
         required: true
@@ -3278,7 +3285,7 @@ paths:
       tags: [settings]
       summary: Delete an adapter
       operationId: deleteAdapter
-      description: An unknown id answers the same. Needs can_manage_library.
+      description: Needs can_manage_library.
       x-required-capabilities: [can_manage_library]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
@@ -3345,6 +3352,17 @@ paths:
         "503":
           description: The settings store is unavailable
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
+  /settings/appearance:
+    get:
+      tags: [settings]
+      summary: Get how this server's app looks
+      operationId: getAppearance
+      description: The part of the settings that every signed-in user may read. A manager changes it with PUT /settings.
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: "#/components/schemas/Appearance" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /admin/integrations/lastfm:
     get:
       tags: [settings]
@@ -3530,6 +3548,9 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such user
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "500": { $ref: "#/components/responses/ServerError" }
   /roles:
     get:
@@ -3758,6 +3779,7 @@ paths:
           library.indexed: { $ref: "#/components/schemas/EmptyPayload" }
           request.created: { $ref: "#/components/schemas/RequestEvent" }
           request.updated: { $ref: "#/components/schemas/RequestEvent" }
+          request.canceled: { $ref: "#/components/schemas/RequestEvent" }
           notification: { $ref: "#/components/schemas/NotificationEvent" }
           playlist.changed: { $ref: "#/components/schemas/PlaylistChangedEvent" }
           likes.changed: { $ref: "#/components/schemas/LikesChangedEvent" }
@@ -4092,9 +4114,7 @@ components:
         isSystem: { type: boolean, description: Built in }
         capabilities:
           type: array
-          nullable: true
           items: { type: string }
-          description: Null for a role saved without a list.
       required: [id, name, isSystem, capabilities]
     RoleInput:
       type: object
@@ -4161,6 +4181,12 @@ components:
           description: Empty when not chosen yet. Used the next time the server starts or an adapter changes.
         maxPendingRequestsPerUser: { type: integer, minimum: 0, description: "0 means no limit." }
       required: [accentColor, dynamicBackground, libraryBackendMode, maxPendingRequestsPerUser]
+    Appearance:
+      type: object
+      properties:
+        accentColor: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        dynamicBackground: { type: boolean, description: Tint the background with the colour of the album that plays }
+      required: [accentColor, dynamicBackground]
     SettingsUpdate:
       type: object
       description: Only the fields sent are changed.
@@ -5739,10 +5765,9 @@ components:
       properties:
         seeds:
           type: array
-          nullable: true
           maxItems: 10
           items: { $ref: "#/components/schemas/EngineSeed" }
-          description: Null or empty means the user's own taste.
+          description: Empty means the user's own taste.
         lane: { $ref: "#/components/schemas/EngineLane" }
         fromYear: { type: integer }
         toYear: { type: integer }
@@ -5967,14 +5992,16 @@ components:
       required: [jobIds]
     LibraryUpdatedEvent:
       type: object
-      description: "library.updated: a scan after a download finished. Both lists are null for now."
+      description: "library.updated: a scan after a download finished. Both lists are empty for now."
       properties:
-        artistIds: { type: array, nullable: true, items: { type: string } }
-        albumIds: { type: array, nullable: true, items: { type: string } }
+        artistIds: { type: array, items: { type: string } }
+        albumIds: { type: array, items: { type: string } }
       required: [artistIds, albumIds]
     RequestEvent:
       type: object
-      description: request.created goes to people who can manage requests, request.updated to the one who asked.
+      description: >-
+        request.created goes to people who can manage requests, request.updated to the one
+        who asked. request.canceled goes to both: the request is gone.
       properties:
         request: { $ref: "#/components/schemas/Request" }
         targetUserId: { type: string }

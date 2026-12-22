@@ -65,3 +65,10 @@ func TestLibraryUpdatedEventCamelCase(t *testing.T) {
 		t.Fatalf("missing albumIds: %v", m)
 	}
 }
+
+func TestLibraryUpdatedEventAlwaysHasLists(t *testing.T) {
+	b, _ := json.Marshal(LibraryUpdatedEvent{})
+	if string(b) != `{"artistIds":[],"albumIds":[]}` {
+		t.Fatalf("got %s", b)
+	}
+}

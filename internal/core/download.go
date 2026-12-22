@@ -1,5 +1,7 @@
 package core
 
+import "encoding/json"
+
 // DownloadGranularity describes what unit a downloader operates on.
 // GranularityTrack downloaders (e.g. spotDL) fetch individual songs.
 // GranularityAlbum downloaders (e.g. Lidarr) fetch whole albums and are
@@ -116,6 +118,18 @@ type DownloadEvent struct {
 type LibraryUpdatedEvent struct {
 	ArtistIDs []string `json:"artistIds"`
 	AlbumIDs  []string `json:"albumIds"`
+}
+
+// MarshalJSON writes empty lists, never null.
+func (e LibraryUpdatedEvent) MarshalJSON() ([]byte, error) {
+	type plain LibraryUpdatedEvent
+	if e.ArtistIDs == nil {
+		e.ArtistIDs = []string{}
+	}
+	if e.AlbumIDs == nil {
+		e.AlbumIDs = []string{}
+	}
+	return json.Marshal(plain(e))
 }
 
 // DownloadRemovedEvent is published on topic download.removed when one or more

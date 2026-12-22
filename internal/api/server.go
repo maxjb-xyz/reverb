@@ -392,6 +392,7 @@ func (s *Server) routes() {
 			pr.Get("/notifications", s.handleListNotifications)
 			pr.Post("/notifications/read", s.handleMarkNotificationsRead)
 			pr.Post("/plays", s.handlePlay)
+			pr.Get("/settings/appearance", s.handleGetAppearance)
 			pr.Post("/plays/batch", s.handlePlaysBatch)
 			pr.Patch("/plays/{id}", s.handleUpdatePlay)
 			pr.Delete("/plays/{id}", s.handleDeletePlay)

@@ -71,12 +71,13 @@ type Querier interface {
 	CountUsers(ctx context.Context) (int64, error)
 	CreateUser(ctx context.Context, arg db.CreateUserParams) error
 	GetUserByID(ctx context.Context, id string) (db.User, error)
+	SessionLive(ctx context.Context, arg db.SessionLiveParams) (bool, error)
 	GetUserByUsername(ctx context.Context, username string) (db.User, error)
 	ListUsers(ctx context.Context) ([]db.User, error)
 	UpdateUserRole(ctx context.Context, arg db.UpdateUserRoleParams) error
 	SetUserDisabled(ctx context.Context, arg db.SetUserDisabledParams) error
 	TouchUserLastSeen(ctx context.Context, id string) error
-	SetUserPassword(ctx context.Context, arg db.SetUserPasswordParams) error
+	SetUserPassword(ctx context.Context, arg db.SetUserPasswordParams) (int64, error)
 	SetUsername(ctx context.Context, arg db.SetUsernameParams) error
 	// roles
 	GetRole(ctx context.Context, id string) (db.Role, error)
@@ -246,7 +247,8 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next s
 	if err != nil {
 		return err
 	}
-	return s.q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: userID})
+	_, err = s.q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: userID})
+	return err
 }
 
 // ChangeOwnUsername updates a user's own login name. Usernames are unique
@@ -511,7 +513,7 @@ func (s *Service) SetUserDisabled(ctx context.Context, id string, disabled bool)
 }
 
 // AdminSetPassword resets a user's password without requiring the current one,
-// and signs the user out everywhere.
+// and signs the user out everywhere. Returns ErrUserNotFound for an unknown id.
 func (s *Service) AdminSetPassword(ctx context.Context, id, password string) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
@@ -522,8 +524,12 @@ func (s *Service) AdminSetPassword(ctx context.Context, id, password string) err
 	}
 	defer s.changes.announce()
 	return s.q.InTx(ctx, func(q *db.Queries) error {
-		if err := q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: id}); err != nil {
+		n, err := q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: h, ID: id})
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			return ErrUserNotFound
 		}
 		return q.DeleteSessionsForUser(ctx, sql.NullString{String: id, Valid: true})
 	})
@@ -613,7 +619,7 @@ func (s *Service) ListRoles(ctx context.Context) ([]RoleView, error) {
 	out := make([]RoleView, 0, len(rows))
 	for _, r := range rows {
 		var caps []string
-		if err := json.Unmarshal([]byte(r.Capabilities), &caps); err != nil {
+		if err := json.Unmarshal([]byte(r.Capabilities), &caps); err != nil || caps == nil {
 			caps = []string{}
 		}
 		out = append(out, RoleView{

@@ -31,6 +31,7 @@ type fakeSource struct {
 	discos  int // GetArtistDiscography calls
 	calls   int
 	onDisco func()
+	onFind  func()
 }
 
 func newSource(name string) *fakeSource {
@@ -50,6 +51,9 @@ func (f *fakeSource) add(id string, albums ...core.ExternalAlbum) {
 func (f *fakeSource) Name() string { return f.name }
 func (f *fakeSource) Search(_ context.Context, q string, _ core.EntityType) ([]core.ExternalResult, error) {
 	f.calls++
+	if f.onFind != nil {
+		f.onFind()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}

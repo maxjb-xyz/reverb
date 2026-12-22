@@ -374,3 +374,30 @@ func TestHandleStream_CanonicalResolvesThenServes(t *testing.T) {
 		t.Fatalf("resolver must be called exactly once; got %d call(s)", n)
 	}
 }
+
+// goneLibrary fails to find any artist or album, for the reason given.
+type goneLibrary struct {
+	library.LibraryAdapter
+	err error
+}
+
+func (l goneLibrary) GetArtist(context.Context, string) (core.Artist, error) {
+	return core.Artist{}, l.err
+}
+func (l goneLibrary) GetAlbum(context.Context, string) (core.Album, error) {
+	return core.Album{}, l.err
+}
+
+func TestUnknownArtistOrAlbumIs404(t *testing.T) {
+	for want, err := range map[int]error{
+		http.StatusNotFound:   fmt.Errorf("getAlbum: %w", core.ErrLibraryItemNotFound),
+		http.StatusBadGateway: errors.New("connection refused"),
+	} {
+		srv, owner := stubLibTestServer(t, goneLibrary{err: err})
+		for _, path := range []string{"/api/v1/library/artist/x", "/api/v1/library/album/x"} {
+			if rec := doReq(t, srv, owner, http.MethodGet, path, ""); rec.Code != want {
+				t.Errorf("%s with %v = %d, want %d", path, err, rec.Code, want)
+			}
+		}
+	}
+}

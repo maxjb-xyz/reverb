@@ -19,7 +19,7 @@ UPDATE users SET role_id = ?, updated_at = unixepoch() WHERE id = ?;
 -- name: SetUserDisabled :exec
 UPDATE users SET disabled = ?, updated_at = unixepoch() WHERE id = ?;
 
--- name: SetUserPassword :exec
+-- name: SetUserPassword :execrows
 UPDATE users SET password_hash = ?, updated_at = unixepoch() WHERE id = ?;
 
 -- name: SetUsername :exec
