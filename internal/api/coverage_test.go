@@ -286,6 +286,25 @@ func TestCoverageNilServiceReturns503(t *testing.T) {
 	}
 }
 
+// Skipping the search source in setup must not take down the pages of music the
+// library already has.
+func TestLibraryDetailPagesWorkWithoutASource(t *testing.T) {
+	srv, cookie := libTestServer(t, &fakeLibrary{})
+	for path, want := range map[string]string{
+		"/api/v1/album/library/al1":          `"name":"Album"`,
+		"/api/v1/artist/library/ar1":         `"name":"Artist"`,
+		"/api/v1/artist/library/ar1/profile": `"name":"Artist"`,
+	} {
+		rec := doAuthed(t, srv, http.MethodGet, path, cookie)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: status %d, body %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := doAuthed(t, srv, http.MethodGet, "/api/v1/album/spotify/x", cookie); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("external album without a source: status %d, want 503", rec.Code)
+	}
+}
+
 func TestBatchDownloadEmptyReturns400(t *testing.T) {
 	mgr := newFakeManager()
 	srv, cookie := coverageTestServer(t, &fakeCoverage{}, mgr)
