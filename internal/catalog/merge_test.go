@@ -478,3 +478,42 @@ func TestMerge_RepointsTasteRefs(t *testing.T) {
 		t.Fatalf("u2 feedback after merge = %+v; want one repointed row", fb2)
 	}
 }
+
+// A merge that fails must leave everything as it was.
+func TestMerge_IsAllOrNothing(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/catalog.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	s := NewService(st.Q(), time.Now, func() string { n++; return fmt.Sprint(n) })
+	ctx := context.Background()
+	winner, err := s.CanonicalFor(ctx, Identity{Kind: "track", Title: "One", Artist: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loser, err := s.CanonicalFor(ctx, Identity{Kind: "track", Title: "Two", Artist: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Q().InsertPlay(ctx, db.InsertPlayParams{ID: "p", UserID: "u", CatalogID: loser, PlayedAt: 1, CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`CREATE TRIGGER no BEFORE DELETE ON catalog_entity BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.merge(ctx, loser, winner); err == nil {
+		t.Fatal("merge should have failed")
+	}
+	plays, err := st.Q().ListRecentPlays(ctx, db.ListRecentPlaysParams{UserID: "u", PlayedAt: 10, Limit: 10})
+	if err != nil || len(plays) != 1 || plays[0].CatalogID != loser {
+		t.Fatalf("plays = %+v, %v; want the play still on %s", plays, err, loser)
+	}
+	if _, found, err := s.Lookup(ctx, Identity{Kind: "track", Title: "Two", Artist: "A"}); err != nil || !found {
+		t.Fatalf("lookup of the loser: %v %v", found, err)
+	}
+}
