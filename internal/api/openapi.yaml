@@ -3285,7 +3285,7 @@ paths:
       tags: [settings]
       summary: Delete an adapter
       operationId: deleteAdapter
-      description: An unknown id answers the same. Needs can_manage_library.
+      description: Needs can_manage_library.
       x-required-capabilities: [can_manage_library]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
@@ -3537,6 +3537,9 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such user
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } }
         "500": { $ref: "#/components/responses/ServerError" }
   /roles:
     get:

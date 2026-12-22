@@ -260,3 +260,11 @@ func TestDisablingStopsADeviceWithoutASession(t *testing.T) {
 		t.Fatal("the device kept playing")
 	}
 }
+
+func TestResetPasswordOfUnknownUserIs404(t *testing.T) {
+	e := newLifecycleEnv(t, time.Hour)
+	rec := send(e.srv, http.MethodPost, "/api/v1/users/nobody/password", `{"password":"other12345"}`, withBearer(e.admin))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("= %d %s, want 404", rec.Code, rec.Body)
+	}
+}
