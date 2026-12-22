@@ -255,6 +255,41 @@ type LibraryTracksFt struct {
 	Album  string `json:"album"`
 }
 
+type Like struct {
+	UserID     string `json:"user_id"`
+	Kind       string `json:"kind"`
+	TargetKey  string `json:"target_key"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	ArtistKey  string `json:"artist_key"`
+	Album      string `json:"album"`
+	DurationMs int64  `json:"duration_ms"`
+	Isrc       string `json:"isrc"`
+	Source     string `json:"source"`
+	ExternalID string `json:"external_id"`
+	CoverUrl   string `json:"cover_url"`
+	LibraryID  string `json:"library_id"`
+	LikedAtMs  int64  `json:"liked_at_ms"`
+	Seq        int64  `json:"seq"`
+}
+
+type LikeState struct {
+	UserID          string `json:"user_id"`
+	Generation      string `json:"generation"`
+	Seq             int64  `json:"seq"`
+	PrunedSeq       int64  `json:"pruned_seq"`
+	IndexGeneration string `json:"index_generation"`
+	IndexSeq        int64  `json:"index_seq"`
+}
+
+type LikeTombstone struct {
+	UserID    string `json:"user_id"`
+	Kind      string `json:"kind"`
+	TargetKey string `json:"target_key"`
+	Seq       int64  `json:"seq"`
+	DeletedAt int64  `json:"deleted_at"`
+}
+
 type ListenEvent struct {
 	ID             string `json:"id"`
 	UserID         string `json:"user_id"`

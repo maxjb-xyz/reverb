@@ -155,6 +155,16 @@ func (s *Service) Changes(ctx context.Context, since string, limit int) (Changes
 	return out, nil
 }
 
+// Position is where the index stands: its generation and the last position of
+// its feed. ok is false while no complete index of the live library exists.
+func (s *Service) Position(ctx context.Context) (generation string, seq int64, ok bool, err error) {
+	st, err := s.q.GetLibraryIndexState(ctx)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return st.Generation, st.Seq, st.Complete != 0 && st.Backend == s.backend(), nil
+}
+
 func syncTrack(t db.LibraryTrack) SyncTrack {
 	return SyncTrack{
 		Track: Track(t), AlbumArtist: t.AlbumArtist, AlbumArtistID: t.AlbumArtistID,

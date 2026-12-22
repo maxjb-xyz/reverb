@@ -32,6 +32,13 @@ type Querier interface {
 	UpsertTasteFeedback(ctx context.Context, arg db.UpsertTasteFeedbackParams) error
 	DeleteTasteFeedback(ctx context.Context, arg db.DeleteTasteFeedbackParams) error
 	ListTasteFeedback(ctx context.Context, userID string) ([]db.ListTasteFeedbackRow, error)
+	ListAllLikes(ctx context.Context, userID string) ([]db.Like, error)
+}
+
+// Likes removes the like that a thumbs-down contradicts. *likes.Service
+// satisfies it.
+type Likes interface {
+	ClearDisliked(ctx context.Context, userID, kind, key, libraryID string) error
 }
 
 // CanonicalMinter mints catalog IDs. *catalog.Service satisfies it.
@@ -82,6 +89,7 @@ type Service struct {
 	cat   CanonicalMinter
 	now   func() time.Time
 	idgen func() string
+	likes Likes // may be nil
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -91,6 +99,12 @@ type Service struct {
 func NewService(q Querier, cat CanonicalMinter, now func() time.Time, idgen func() string) *Service {
 	return &Service{q: q, cat: cat, now: now, idgen: idgen, cache: map[string]cached{}}
 }
+
+// SetLikes connects the likes service. Call it before serving requests.
+func (s *Service) SetLikes(l Likes) { s.likes = l }
+
+// Invalidate drops a user's cached profile, after their likes changed.
+func (s *Service) Invalidate(userID string) { s.invalidate(userID) }
 
 func (s *Service) invalidate(userID string) {
 	s.mu.Lock()
@@ -182,7 +196,8 @@ func (s *Service) RecordSignal(ctx context.Context, userID, kind string, t Track
 	return err
 }
 
-// SetFeedback records a thumbs-down and returns the stored row.
+// SetFeedback records a thumbs-down and returns the stored row. It also
+// removes the user's like of the same track or artist.
 func (s *Service) SetFeedback(ctx context.Context, userID string, in FeedbackInput) (Feedback, error) {
 	f := Feedback{TargetKind: in.TargetKind, CreatedAt: s.now().Unix()}
 	switch in.TargetKind {
@@ -217,6 +232,11 @@ func (s *Service) SetFeedback(ctx context.Context, userID string, in FeedbackInp
 		return Feedback{}, err
 	}
 	s.invalidate(userID)
+	if s.likes != nil {
+		if err := s.likes.ClearDisliked(ctx, userID, f.TargetKind, f.TargetKey, f.LibraryID); err != nil {
+			return Feedback{}, err
+		}
+	}
 	return f, nil
 }
 
@@ -307,6 +327,18 @@ func (s *Service) load(ctx context.Context, userID string, at time.Time) (Inputs
 	}
 	for _, g := range sigs {
 		in.Signals = append(in.Signals, Signal{Kind: g.Kind, CatalogID: g.CatalogID, Title: g.Title, Artist: g.Artist, ArtistKey: g.ArtistKey, CreatedAt: g.CreatedAt})
+	}
+
+	liked, err := s.q.ListAllLikes(ctx, userID)
+	if err != nil {
+		return in, err
+	}
+	for _, l := range liked {
+		k := Like{Kind: l.Kind, Title: l.Title, Artist: l.Artist}
+		if l.Kind == LikeTrack {
+			k.CatalogID, k.LibraryTrackID = l.TargetKey, l.LibraryID
+		}
+		in.Likes = append(in.Likes, k)
 	}
 
 	in.Feedback, err = s.ListFeedback(ctx, userID)
