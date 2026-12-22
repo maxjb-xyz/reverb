@@ -426,7 +426,12 @@ func (s *Service) Start(ctx context.Context, libraryChanged <-chan struct{}, ini
 			if err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
 				log.Printf("libindex: %v", err)
 			}
-			if err != nil && s.Stale() {
+			switch {
+			case errors.Is(err, ErrBusy):
+				// A run somebody asked for is going on. It may have started
+				// before whatever this one was for, so come back after it.
+				arm(s.opt.ChangeDelay)
+			case err != nil && s.Stale():
 				arm(time.Minute)
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/library"
 )
@@ -131,5 +132,41 @@ func TestRun_StoppedAnywhereTheNextRunFinishesTheJob(t *testing.T) {
 	}
 	if stopped < 4 {
 		t.Fatalf("only stopped %d times", stopped)
+	}
+}
+
+func TestStart_AKickDuringAManualRunIsNotLost(t *testing.T) {
+	e := newEnv(t)
+	e.svc.opt.ChangeDelay = 10 * time.Millisecond
+	walking, release, again := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	e.lib.onWalk = func(n int) {
+		switch n {
+		case 1:
+			close(walking)
+			<-release
+		case 2:
+			close(again)
+		}
+	}
+	e.lib.batches = [][]library.IndexedTrack{{song("t1", "a", "X", "A")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manual := make(chan error, 1)
+	go func() { manual <- e.svc.Run(ctx) }()
+	<-walking
+	e.svc.Start(ctx, nil, time.Hour, time.Hour)
+	e.svc.Kick()
+	for len(e.svc.kick) > 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	if err := <-manual; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-again:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the library was not indexed again")
 	}
 }
