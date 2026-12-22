@@ -30,6 +30,22 @@ func isCanonicalID(id string) bool {
 		strings.HasPrefix(id, "art_")
 }
 
+// pathParam returns a path parameter as the client meant it. The router leaves
+// it percent-encoded when the path has an escaped slash or the like, and
+// decodes it otherwise.
+func pathParam(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	v := chi.URLParam(r, name)
+	if r.URL.RawPath == "" {
+		return v, true
+	}
+	v, err := url.PathUnescape(v)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name})
+		return "", false
+	}
+	return v, true
+}
+
 // handleStream proxies an audio stream from the library adapter, forwarding the
 // inbound Range header upstream and copying back the status, Content-Type,
 // Content-Length, Accept-Ranges, and Content-Range. Subsonic credentials never
@@ -44,7 +60,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id, ok := pathParam(w, r, "id")
+	if !ok {
+		return
+	}
 	if isCanonicalID(id) {
 		if s.deps.Resolver == nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -152,7 +171,10 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id, ok := pathParam(w, r, "id")
+	if !ok {
+		return
+	}
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
 	if isCanonicalID(id) {
 		if s.deps.Resolver == nil {

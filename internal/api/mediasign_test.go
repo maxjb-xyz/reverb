@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/maxjb-xyz/reverb/internal/auth"
+	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/store"
 	"github.com/maxjb-xyz/reverb/internal/store/db"
@@ -128,6 +129,41 @@ func TestSignedLinksWorkWithoutASession(t *testing.T) {
 	// The key is saved, so links outlive a restart.
 	if c := code(signServer(f.st, f.auth), urls[2]); c != 200 {
 		t.Fatalf("after restart: %d", c)
+	}
+}
+
+// idLibrary remembers which ids it was asked for.
+type idLibrary struct {
+	*fakeLibrary
+	asked []string
+}
+
+func (l *idLibrary) Stream(ctx context.Context, id string, o core.StreamOpts, rng string) (core.StreamHandle, error) {
+	l.asked = append(l.asked, id)
+	return l.fakeLibrary.Stream(ctx, id, o, rng)
+}
+
+func (l *idLibrary) CoverArt(ctx context.Context, id string, size int) (core.CoverArt, error) {
+	l.asked = append(l.asked, id)
+	return l.fakeLibrary.CoverArt(ctx, id, size)
+}
+
+func TestSignedLinksReachTheExactID(t *testing.T) {
+	f := newSignFixture(t)
+	lib := &idLibrary{fakeLibrary: &fakeLibrary{}}
+	f.srv = NewServer(Deps{
+		Auth: f.auth, Adapters: f.st.Q(), Library: lib,
+		Search: registry.NewRegistry("search"), Downloader: registry.NewRegistry("downloader"),
+	})
+	for _, id := range []string{"a/b", "a%2Fb", "100%", "x;y,z", "../me", "é?#", "a+b c"} {
+		for _, kind := range []string{"stream", "cover"} {
+			lib.asked = nil
+			item, _ := json.Marshal(map[string]string{"kind": kind, "id": id})
+			link := f.sign(t, string(item))[0]
+			if c := code(f.srv, link); c != 200 || len(lib.asked) != 1 || lib.asked[0] != id {
+				t.Errorf("%s %q: %d, library asked for %q", kind, id, c, lib.asked)
+			}
+		}
 	}
 }
 
