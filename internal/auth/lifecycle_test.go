@@ -172,6 +172,7 @@ func userRows(t *testing.T, conn *sql.DB, userID string) {
 	exec(`INSERT INTO notifications (id, user_id, type, title, body, created_at) VALUES (?,?,'t','t','b',1)`, id("n"), userID)
 	exec(`INSERT INTO plays (id, user_id, catalog_id, played_at, ms_played, created_at) VALUES (?,?,'trk_1',1,1,1)`, id("p"), userID)
 	exec(`INSERT INTO listen_events (id, user_id, catalog_id, started_at, ms_played, outcome, created_at) VALUES (?,?,'trk_1',1,1,'completed',1)`, id("l"), userID)
+	exec(`INSERT INTO client_receipts (user_id, kind, client_id, ref_id, created_at) VALUES (?,'play','c','p',1)`, userID)
 	exec(`INSERT INTO taste_signals (id, user_id, kind, created_at) VALUES (?,?,'download',1)`, id("ts"), userID)
 	exec(`INSERT INTO taste_feedback (user_id, target_kind, target_key, created_at) VALUES (?,'track','k',1)`, userID)
 	exec(`INSERT INTO scrobble_link (user_id, provider, session_key, created_at) VALUES (?,'lastfm','k',1)`, userID)
@@ -187,15 +188,18 @@ func userRows(t *testing.T, conn *sql.DB, userID string) {
 }
 
 // columnsNamingUsers lists the "table.column" pairs that hold a user id: every
-// foreign key to users and every column called user_id.
+// foreign key to users and every column called user_id. Those with ON DELETE
+// CASCADE are left out, because SQLite clears them.
 func columnsNamingUsers(t *testing.T, conn *sql.DB) []string {
 	t.Helper()
 	rows, err := conn.Query(`
 		SELECT m.name || '.' || f."from" FROM sqlite_master m, pragma_foreign_key_list(m.name) f
-		WHERE m.type = 'table' AND f."table" = 'users'
+		WHERE m.type = 'table' AND f."table" = 'users' AND f.on_delete <> 'CASCADE'
 		UNION
 		SELECT m.name || '.' || c.name FROM sqlite_master m, pragma_table_info(m.name) c
-		WHERE m.type = 'table' AND c.name = 'user_id'`)
+		WHERE m.type = 'table' AND c.name = 'user_id' AND NOT EXISTS (
+			SELECT 1 FROM pragma_foreign_key_list(m.name) f
+			WHERE f."from" = c.name AND f."table" = 'users' AND f.on_delete = 'CASCADE')`)
 	if err != nil {
 		t.Fatal(err)
 	}

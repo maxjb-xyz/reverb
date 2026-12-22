@@ -1,5 +1,6 @@
 -- Everything auth.DeleteUser removes, clears or hands over, run in one
--- transaction. A table that starts keeping data about a user needs a line here.
+-- transaction. A table that starts keeping data about a user needs a line here,
+-- or a user_id that REFERENCES users(id) ON DELETE CASCADE.
 
 -- name: DeleteNotificationsAboutUserRequests :exec
 -- Managers were told about these requests, and the requests are going.
@@ -33,6 +34,9 @@ DELETE FROM plays WHERE user_id = ?;
 
 -- name: DeleteListenEventsForUser :exec
 DELETE FROM listen_events WHERE user_id = ?;
+
+-- name: DeleteClientReceiptsForUser :exec
+DELETE FROM client_receipts WHERE user_id = ?;
 
 -- name: DeleteTasteSignalsForUser :exec
 DELETE FROM taste_signals WHERE user_id = ?;

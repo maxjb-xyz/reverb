@@ -575,6 +575,7 @@ func deleteUser(ctx context.Context, q *db.Queries, id string) error {
 		q.DeleteNotificationsForUser,
 		q.DeletePlaysForUser,
 		q.DeleteListenEventsForUser,
+		q.DeleteClientReceiptsForUser,
 		q.DeleteTasteSignalsForUser,
 		q.DeleteTasteFeedbackForUser,
 		q.DeleteScrobbleQueueForUser,

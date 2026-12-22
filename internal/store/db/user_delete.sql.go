@@ -46,6 +46,15 @@ func (q *Queries) ClearRequestDecider(ctx context.Context, decidedBy sql.NullStr
 	return err
 }
 
+const deleteClientReceiptsForUser = `-- name: DeleteClientReceiptsForUser :exec
+DELETE FROM client_receipts WHERE user_id = ?
+`
+
+func (q *Queries) DeleteClientReceiptsForUser(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, deleteClientReceiptsForUser, userID)
+	return err
+}
+
 const deleteDiscoverItemsForUser = `-- name: DeleteDiscoverItemsForUser :exec
 DELETE FROM discover_items WHERE user_id = ?
 `
@@ -89,7 +98,8 @@ WHERE request_id IN (SELECT id FROM requests WHERE requests.requested_by = ?)
 `
 
 // Everything auth.DeleteUser removes, clears or hands over, run in one
-// transaction. A table that starts keeping data about a user needs a line here.
+// transaction. A table that starts keeping data about a user needs a line here,
+// or a user_id that REFERENCES users(id) ON DELETE CASCADE.
 // Managers were told about these requests, and the requests are going.
 func (q *Queries) DeleteNotificationsAboutUserRequests(ctx context.Context, requestedBy string) error {
 	_, err := q.db.ExecContext(ctx, deleteNotificationsAboutUserRequests, requestedBy)
