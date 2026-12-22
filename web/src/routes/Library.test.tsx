@@ -394,6 +394,26 @@ describe('Library page', () => {
     expect(screen.getByRole('heading', { name: /import from spotify/i })).toBeInTheDocument()
   })
 
+  it('groups playlists shared with the user, and finds them by owner', () => {
+    vi.mocked(useSyncedPlaylists).mockReturnValue({
+      data: [
+        makeSyncedPlaylist({ id: 'sp1', name: 'Mine', role: 'owner', ownerName: 'me' }),
+        makeSyncedPlaylist({ id: 'sp2', name: 'Theirs', role: 'viewer', ownerName: 'bea' }),
+      ],
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSyncedPlaylists>)
+    render(wrap(<Library />))
+    fireEvent.click(screen.getByRole('button', { name: 'Playlists' }))
+    const shared = screen.getByRole('region', { name: 'Shared with you' })
+    expect(shared).toHaveTextContent('Theirs')
+    expect(shared).toHaveTextContent('By bea · 12 tracks')
+    expect(shared).not.toHaveTextContent('Mine')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'bea' } })
+    expect(screen.queryByText('Mine')).toBeNull()
+    expect(screen.getByText('Theirs')).toBeInTheDocument()
+  })
+
   it('renders managed playlists in the Playlists grid', () => {
     vi.mocked(useSyncedPlaylists).mockReturnValue({
       data: [makeSyncedPlaylist({ id: 'sp1', name: 'Synced One' })],

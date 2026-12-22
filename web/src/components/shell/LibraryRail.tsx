@@ -6,6 +6,7 @@ import { useArtists, useAlbums, coverUrl, createPlaylist } from '../../lib/libra
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
 import { usePlayer } from '../../lib/playerStore'
 import { ImportPlaylistDialog } from '../ImportPlaylistDialog'
+import { isSharedWithMe, sharedBy } from '../../lib/playlistSharing'
 import type { Album, Artist, SyncedPlaylist } from '../../lib/types'
 
 type Filter = 'playlists' | 'albums' | 'artists'
@@ -133,19 +134,30 @@ function PlaylistList({ items }: { items: SyncedPlaylist[] }) {
     return <EmptyState icon="queue" title="No playlists yet" hint="Create your first playlist to get started." />
   }
 
+  const row = (p: SyncedPlaylist) => (
+    <LibItem
+      key={p.id}
+      coverSrc={p.coverUrl ?? ''}
+      name={p.name}
+      meta={`${sharedBy(p) ? `By ${sharedBy(p)}` : 'Playlist'} · ${p.trackCount} tracks`}
+      rounded="md"
+      isPlaying={false}
+      onClick={() => navigate(`/playlist/${p.id}`)}
+    />
+  )
+  const shared = items.filter(isSharedWithMe)
+
   return (
     <>
-      {items.map((p) => (
-        <LibItem
-          key={p.id}
-          coverSrc={p.coverUrl ?? ''}
-          name={p.name}
-          meta={`Playlist · ${p.trackCount} tracks`}
-          rounded="md"
-          isPlaying={false}
-          onClick={() => navigate(`/playlist/${p.id}`)}
-        />
-      ))}
+      {items.filter((p) => !isSharedWithMe(p)).map(row)}
+      {shared.length > 0 && (
+        <section aria-labelledby="rail-shared">
+          <h2 id="rail-shared" className="px-2 pb-1 pt-4 text-xs font-semibold text-text-secondary">
+            Shared with you
+          </h2>
+          {shared.map(row)}
+        </section>
+      )}
     </>
   )
 }

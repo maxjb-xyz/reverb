@@ -6,6 +6,8 @@ import { useSyncedPlaylists } from '../lib/syncedPlaylistApi'
 import { Chip, MediaCard, Skeleton, EmptyState, Button, Select, Icon } from '../components/ui'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
+import { isSharedWithMe, sharedBy } from '../lib/playlistSharing'
+import type { SyncedPlaylist } from '../lib/types'
 
 type Filter = 'albums' | 'artists' | 'playlists'
 
@@ -93,7 +95,24 @@ export default function Library() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `matches` only depends on q
   }, [albums.data, albumSort, q])
   const artistList = (artists.data ?? []).filter((ar) => matches(ar.name))
-  const playlistList = (syncedPlaylists.data ?? []).filter((pl) => matches(pl.name))
+  const playlistList = (syncedPlaylists.data ?? []).filter((pl) => matches(pl.name, sharedBy(pl)))
+  const ownPlaylists = playlistList.filter((pl) => !isSharedWithMe(pl))
+  const sharedPlaylists = playlistList.filter(isSharedWithMe)
+
+  const playlistGrid = (list: SyncedPlaylist[]) => (
+    <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      {list.map((pl) => (
+        <MediaCard
+          key={pl.id}
+          title={pl.name}
+          subtitle={`${sharedBy(pl) ? `By ${sharedBy(pl)} · ` : ''}${pl.trackCount} track${pl.trackCount !== 1 ? 's' : ''}`}
+          coverSrc={pl.coverUrl}
+          rounded="md"
+          onClick={() => navigate(`/playlist/${pl.id}`)}
+        />
+      ))}
+    </div>
+  )
 
   return (
     <div className="space-y-6">
@@ -235,7 +254,7 @@ export default function Library() {
         </>
       )}
 
-      {/* Playlists grid — all managed playlists */}
+      {/* Playlists grid — the user's own, then those shared with them */}
       {filter === 'playlists' && (
         <>
           {syncedPlaylists.isLoading ? (
@@ -251,18 +270,17 @@ export default function Library() {
           ) : playlistList.length === 0 ? (
             <NoMatches query={query.trim()} />
           ) : (
-            <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {playlistList.map((pl) => (
-                <MediaCard
-                  key={pl.id}
-                  title={pl.name}
-                  subtitle={`${pl.trackCount} track${pl.trackCount !== 1 ? 's' : ''}`}
-                  coverSrc={pl.coverUrl}
-                  rounded="md"
-                  onClick={() => navigate(`/playlist/${pl.id}`)}
-                />
-              ))}
-            </div>
+            <>
+              {ownPlaylists.length > 0 && playlistGrid(ownPlaylists)}
+              {sharedPlaylists.length > 0 && (
+                <section aria-labelledby="library-shared" className="space-y-4">
+                  <h2 id="library-shared" className="text-lg font-extrabold tracking-tight text-text-primary">
+                    Shared with you
+                  </h2>
+                  {playlistGrid(sharedPlaylists)}
+                </section>
+              )}
+            </>
           )}
         </>
       )}

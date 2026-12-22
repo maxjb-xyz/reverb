@@ -11,7 +11,7 @@ import { fetchMe, useAuthStore } from './authStore'
 import { useToastStore } from './toastStore'
 import { usePendingPlay } from './pendingPlayStore'
 import { handlePlaybackFrame, setPlaybackTransport } from './playbackSession'
-import type { DownloadEvent, DownloadRemovedEvent, LibraryUpdatedEvent, QueueStateEvent, RealtimeEvent, Track } from './types'
+import type { DownloadEvent, DownloadRemovedEvent, LibraryUpdatedEvent, PlaylistChangedEvent, QueueStateEvent, RealtimeEvent, Track } from './types'
 
 // trackFromJob synthesizes a minimal library Track for play-when-ready auto-play,
 // using the re-matched libraryTrackId. The stream proxy plays by id; the rest is
@@ -115,6 +115,13 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
           useDownloads.getState().remove((frame.payload as DownloadRemovedEvent).jobIds)
           break
         }
+        case 'playlist.changed': {
+          const { playlistId } = frame.payload as PlaylistChangedEvent
+          void qc.invalidateQueries({ queryKey: ['synced-playlists'] })
+          void qc.invalidateQueries({ queryKey: ['synced-playlist', playlistId] })
+          void qc.invalidateQueries({ queryKey: ['playlist-sharing', playlistId] })
+          break
+        }
         case 'request.created': {
           useRequestStore.getState().applyRequestEvent(frame.payload as RequestEventPayload)
           break
@@ -141,7 +148,16 @@ export function useRealtime(makeSocket?: (url: string) => WebSocketLike): void {
       }
     }
 
+    let connectedBefore = false
+
     function onOpen() {
+      // Playlists may have changed while we were away.
+      if (connectedBefore) {
+        for (const key of ['synced-playlists', 'synced-playlist', 'playlist-sharing']) {
+          void qc.invalidateQueries({ queryKey: [key] })
+        }
+      }
+      connectedBefore = true
       // Join the account's listening session as a device.
       setPlaybackTransport((f) => {
         conn.send(f)

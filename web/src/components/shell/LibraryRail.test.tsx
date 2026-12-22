@@ -192,4 +192,19 @@ describe('LibraryRail', () => {
       expect(screen.getByTestId('synced-playlist-page')).toBeInTheDocument()
     })
   })
+
+  it('groups playlists shared with the user, with their owner', () => {
+    vi.mocked(useSyncedPlaylists).mockReturnValue({
+      data: [
+        { ...SYNCED_PLAYLISTS[0], role: 'viewer', ownerName: 'bea' },
+        { ...SYNCED_PLAYLISTS[1], role: 'owner', ownerName: 'me' },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useSyncedPlaylists>)
+    renderRail()
+    const shared = screen.getByRole('region', { name: 'Shared with you' })
+    expect(shared).toHaveTextContent('Chill MixBy bea · 10 tracks')
+    expect(shared).not.toHaveTextContent('Road Trip')
+    expect(screen.getByRole('button', { name: 'Road Trip' })).toHaveTextContent('Playlist · 5 tracks')
+  })
 })

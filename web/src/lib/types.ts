@@ -119,6 +119,16 @@ export interface AlbumDetailTrack {
   artistExternalId?: string
   /** Spotify album id — links to /album/spotify/:id when present */
   albumExternalId?: string
+  /** Playlists only: who added the song here, when that is known. */
+  addedBy?: PersonRef
+  /** Unix seconds. Unset on songs that came with an import. */
+  addedAt?: number
+}
+
+/** Another user of this server. */
+export interface PersonRef {
+  id: string
+  username: string
 }
 
 export interface AlbumDetail {
@@ -258,6 +268,29 @@ export interface SyncedPlaylist {
   lastSyncedAt: number
   trackCount: number
   mode?: 'synced' | 'once'
+  ownerId?: string
+  ownerName?: string
+  visibility?: 'private' | 'people' | 'everyone'
+  /** Unset for an admin looking at a playlist that isn't shared with them. */
+  role?: 'owner' | PlaylistMemberRole
+  /** May add, remove and reorder songs. */
+  canEdit?: boolean
+  /** May rename, delete and share it, and change its cover and syncing. */
+  canManage?: boolean
+}
+
+export type PlaylistMemberRole = 'viewer' | 'collaborator'
+
+/** Who a playlist is shared with, besides its owner. */
+export interface PlaylistSharing {
+  everyone: boolean
+  members: (PersonRef & { role: PlaylistMemberRole })[]
+}
+
+/** Payload of playlist.changed, sent to everyone who can see the playlist. */
+export interface PlaylistChangedEvent {
+  playlistId: string
+  change: 'songs' | 'details' | 'sharing' | 'deleted'
 }
 
 export interface SyncedPlaylistDetail extends SyncedPlaylist {

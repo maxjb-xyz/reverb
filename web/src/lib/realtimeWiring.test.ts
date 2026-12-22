@@ -110,6 +110,31 @@ describe('useRealtime', () => {
     return createElement(QueryClientProvider, { client: qc }, children)
   }
 
+  it('refetches a playlist when it changes, and all of them after a reconnect', () => {
+    vi.useFakeTimers()
+    mockGetNotifications.mockResolvedValue({ notifications: [], unread: 0 })
+    try {
+      const { unmount } = renderHook(() => useRealtime((url) => new StubSocket(url)), { wrapper })
+      act(() => sockets[0].onopen?.())
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      act(() => sockets[0].onmessage?.(frame('playlist.changed', { playlistId: 'p1', change: 'songs' })))
+      expect(invalidateSpy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: string[] }).queryKey)).toEqual([
+        ['synced-playlists'], ['synced-playlist', 'p1'], ['playlist-sharing', 'p1'],
+      ])
+      invalidateSpy.mockClear()
+      act(() => {
+        sockets[0].onclose?.()
+        vi.advanceTimersByTime(60_000)
+      })
+      act(() => sockets[1].onopen?.())
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlists'] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['synced-playlist'] })
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('updates the store on progress, plays a play-when-ready completion, and invalidates', () => {
     // Seed a job started with playWhenReady so completion auto-plays.
     useDownloads.getState().upsert({
