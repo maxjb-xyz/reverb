@@ -71,6 +71,10 @@ class FakeMixer implements Mixer {
   duckMusic(level: number, ms: number) {
     this.ducks.push({ level, ms })
   }
+  equalizers: Array<number[] | null> = []
+  setEqualizer(gains: number[] | null) {
+    this.equalizers.push(gains)
+  }
   resume() {
     this.resumed++
   }
@@ -620,5 +624,278 @@ describe('AudioEngine voice-over', () => {
     plain.audios[2].fire('ended')
     await done
     expect(plain.audios[0].volume).toBeCloseTo(0.8)
+  })
+})
+
+// ids lists the queue; playOrder plays it through and lists what is heard.
+const ids = (e: AudioEngine) => e.getState().queue.map((t) => t.id).join('')
+function playOrder(e: AudioEngine): string {
+  let out = e.getState().current?.id ?? ''
+  for (let i = 1; i < e.getState().queue.length; i++) {
+    const before = e.getState().index
+    e.next()
+    if (e.getState().index === before) break
+    out += e.getState().current?.id
+  }
+  return out
+}
+
+describe('AudioEngine play next', () => {
+  it('goes right after the current track; the latest request goes first', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList(list, 0)
+    engine.enqueueNext([track('x')])
+    engine.enqueueNext([track('y'), track('z')]) // an album keeps its order
+    engine.enqueue(track('4'))
+    expect(ids(engine)).toBe('1yzx234')
+    expect(engine.getState().current?.id).toBe('1')
+    expect(engine.getState().playing).toBe(true)
+    expect(audios[1].src).toBe('mock://y') // warmed up in place of the old next
+    expect(playOrder(engine)).toBe('1yzx234')
+  })
+
+  it('really plays next while shuffling, whatever is queued or edited after', () => {
+    for (let i = 0; i < 50; i++) {
+      const { engine } = newEngine()
+      engine.playTrackList([...list, track('4'), track('5')], 0)
+      engine.toggleShuffle()
+      engine.next()
+      const cur = engine.getState().current!.id
+      engine.enqueueNext([track('x')])
+      engine.enqueueNext([track('y')])
+      engine.enqueue(track('6'))
+      engine.moveItem(0, 4)
+      engine.removeAt(engine.getState().queue.findIndex((t) => t.id === '6'))
+      expect(playOrder(engine).slice(0, 3)).toBe(cur + 'yx')
+    }
+  })
+
+  it('stays next when shuffle is switched on after', () => {
+    for (let i = 0; i < 20; i++) {
+      const { engine } = newEngine()
+      engine.playTrackList(list, 0)
+      engine.enqueueNext([track('x'), track('y')])
+      engine.toggleShuffle()
+      expect(playOrder(engine).slice(0, 3)).toBe('1xy')
+    }
+  })
+
+  it('adding to a shuffled queue does not bring back songs already played', () => {
+    for (let i = 0; i < 30; i++) {
+      const { engine } = newEngine()
+      engine.playTrackList(list, 0)
+      engine.toggleShuffle()
+      engine.next()
+      const rest = new Set(['1', '2', '3', '4', '5'])
+      rest.delete('1')
+      engine.enqueueAll([track('4'), track('5')])
+      const heard = playOrder(engine)
+      expect(heard).toHaveLength(4)
+      expect(new Set(heard)).toEqual(rest)
+    }
+  })
+
+  it('makes an empty queue ready without playing', () => {
+    const { engine, audios } = newEngine()
+    engine.enqueueNext([track('1'), track('2')])
+    expect(engine.getState()).toMatchObject({ index: 0, playing: false, durationMs: 1000 })
+    expect(audios[0].src).toBe('')
+    engine.play()
+    expect(audios[0].src).toBe('mock://1')
+    expect(playOrder(engine)).toBe('12')
+  })
+
+  it('starts the new song, not the old one, after the queue was emptied', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList([track('1')], 0)
+    engine.removeAt(0)
+    expect(audios[0].paused).toBe(true)
+    engine.enqueue(track('2'))
+    engine.play()
+    expect(audios[0].src).toBe('mock://2')
+  })
+
+  it('does nothing for an empty list', () => {
+    const { engine } = newEngine()
+    engine.enqueueNext([])
+    engine.enqueueAll([])
+    expect(engine.getState().index).toBe(-1)
+  })
+
+  it('moving items follows the current track when it is queued twice', () => {
+    const { engine } = newEngine()
+    engine.playTrackList(list, 1)
+    engine.enqueueNext([track('2')]) // 1 [2] 2 3
+    engine.next() // the second 2
+    engine.moveItem(3, 0) // 3 1 2 [2]
+    expect(engine.getState().index).toBe(3)
+  })
+})
+
+describe('AudioEngine normalization', () => {
+  const loud = { ...track('l'), replayGain: { trackGain: -6.0206, trackPeak: 1 } } // half
+  const quiet = { ...track('q'), replayGain: { trackGain: 6.0206, trackPeak: 0.5 } } // double
+
+  it('combines with the listener volume on each element and never exceeds 1', () => {
+    const { engine, audios } = newEngine()
+    engine.setNormalization('track')
+    engine.setVolume(0.8)
+    engine.playTrackList([loud, quiet], 0)
+    expect(audios[0].volume).toBeCloseTo(0.4)
+    expect(audios[1].volume).toBe(1) // 0.8 doubled, clamped
+    engine.setVolume(0.4)
+    expect(audios[0].volume).toBeCloseTo(0.2)
+    expect(audios[1].volume).toBeCloseTo(0.8)
+    engine.next()
+    expect(audios[0].volume).toBeCloseTo(0.8)
+    engine.setNormalization('off')
+    expect(audios[0].volume).toBeCloseTo(0.4)
+    expect(engine.getState().volume).toBe(0.4) // the slider never moves
+  })
+
+  it('does not route through Web Audio', () => {
+    const mixer = new FakeMixer()
+    const { engine } = newEngine(mixer)
+    engine.setNormalization('track')
+    engine.playTrackList([loud, quiet], 0)
+    expect(mixer.connected.size).toBe(0)
+  })
+
+  it('combines with DJ ducking, also when the volume changes meanwhile', async () => {
+    const { engine, audios } = newEngine()
+    engine.setNormalization('track')
+    engine.playTrackList([loud], 0)
+    const done = engine.speak('mock://line')
+    expect(audios[0].volume).toBeCloseTo(0.5 * 0.25)
+    engine.setVolume(0.5)
+    expect(audios[0].volume).toBeCloseTo(0.25 * 0.25)
+    audios[2].fire('ended')
+    await done
+    expect(audios[0].volume).toBeCloseTo(0.25)
+  })
+
+  it('keeps each track its own level during a crossfade', () => {
+    vi.useFakeTimers()
+    const mixer = new FakeMixer()
+    const { engine, audios } = newEngine(mixer)
+    engine.setNormalization('track')
+    engine.setVolume(0.4)
+    engine.setCrossfade(5000)
+    engine.playTrackList([loud, quiet, loud], 0)
+    audios[0].duration = 200
+    audios[0].currentTime = 195
+    audios[0].fire('timeupdate')
+    expect(audios[0].volume).toBeCloseTo(0.2)
+    expect(audios[1].volume).toBeCloseTo(0.8)
+    expect(mixer.fades).toHaveLength(2)
+    vi.useRealTimers()
+  })
+})
+
+describe('AudioEngine sleep', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  function near(el: FakeAudio) {
+    el.duration = 200
+    el.currentTime = 196
+    el.fire('timeupdate')
+  }
+
+  it('stops at the end of the song: no crossfade, no next track, once', () => {
+    const { engine, audios } = newEngine(new FakeMixer())
+    engine.setCrossfade(5000)
+    engine.playTrackList(list, 0)
+    engine.setStopAfterCurrent(true)
+    near(audios[0])
+    expect(engine.getState().index).toBe(0)
+    audios[0].fire('ended')
+    expect(engine.getState()).toMatchObject({ index: 0, playing: false })
+    expect(engine.stopsAfterCurrent).toBe(false)
+    engine.play()
+    audios[0].fire('ended')
+    expect(engine.getState()).toMatchObject({ index: 1, playing: true })
+  })
+
+  it('stops at the end of the song on repeat one too', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList(list, 0)
+    engine.cycleRepeat()
+    engine.cycleRepeat()
+    engine.setStopAfterCurrent(true)
+    audios[0].fire('ended')
+    expect(engine.getState().playing).toBe(false)
+  })
+
+  it('fades the element down, then pauses and restores the level', () => {
+    const { engine, audios } = newEngine()
+    engine.setVolume(0.8)
+    engine.playTrackList(list, 0)
+    engine.fadeToPause(4000)
+    vi.advanceTimersByTime(2000)
+    expect(audios[0].volume).toBeCloseTo(0.4)
+    expect(engine.getState().playing).toBe(true)
+    vi.advanceTimersByTime(2000)
+    expect(audios[0].paused).toBe(true)
+    expect(engine.getState()).toMatchObject({ playing: false, volume: 0.8 })
+    expect(audios[0].volume).toBeCloseTo(0.8)
+  })
+
+  it('fades on the mixer when routed', () => {
+    const mixer = new FakeMixer()
+    const { engine, audios } = newEngine(mixer)
+    engine.setCrossfade(5000)
+    engine.playTrackList(list, 0)
+    engine.fadeToPause(4000)
+    expect(mixer.ducks.at(-1)).toEqual({ level: 0, ms: 4000 })
+    expect(audios[0].volume).toBe(1)
+    vi.advanceTimersByTime(4000)
+    expect(engine.getState().playing).toBe(false)
+    expect(mixer.ducks.at(-1)?.level).toBe(1)
+  })
+
+  it('does not start another song when one ends or breaks during the fade', () => {
+    for (const event of ['ended', 'error']) {
+      const { engine, audios } = newEngine()
+      engine.playTrackList(list, 0)
+      engine.fadeToPause(4000)
+      audios[0].fire(event)
+      expect(engine.getState()).toMatchObject({ index: 0, playing: false })
+    }
+  })
+
+  it('skipping during the fade keeps the music on at full level', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList(list, 0)
+    engine.fadeToPause(4000)
+    vi.advanceTimersByTime(2000)
+    engine.next()
+    vi.advanceTimersByTime(10_000)
+    expect(engine.getState()).toMatchObject({ index: 1, playing: true })
+    expect(audios[0].volume).toBe(1)
+  })
+})
+
+describe('AudioEngine equalizer', () => {
+  it('routes only while it is on and something plays', () => {
+    const mixer = new FakeMixer()
+    const { engine } = newEngine(mixer)
+    engine.setEqualizer(null)
+    engine.playTrackList(list, 0)
+    expect(mixer.connected.size).toBe(0)
+    engine.setEqualizer([1, 2])
+    expect(mixer.connected.size).toBe(2)
+    expect(mixer.equalizers.at(-1)).toEqual([1, 2])
+    engine.setEqualizer(null)
+    expect(mixer.equalizers.at(-1)).toBeNull()
+  })
+
+  it('waits for the first play when it was already on', () => {
+    const mixer = new FakeMixer()
+    const { engine } = newEngine(mixer)
+    engine.setEqualizer([3])
+    expect(mixer.connected.size).toBe(0)
+    engine.playTrackList(list, 0)
+    expect(mixer.equalizers).toEqual([[3]])
   })
 })

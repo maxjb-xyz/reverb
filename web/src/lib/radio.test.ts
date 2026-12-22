@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { PlayerState } from './audioEngine'
+import { AudioEngine, type AudioElement, type PlayerState } from './audioEngine'
 import type { EngineItem, EngineNextRequest, EngineResult } from './engineApi'
 import type { PlayContext } from './playContext'
 import type { Track } from './types'
@@ -144,5 +144,29 @@ describe('radio', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     eng.emit()
     expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('play next during a station', () => {
+  it('stays ahead of the songs the station keeps adding', async () => {
+    const el = (): AudioElement => ({
+      src: '', currentTime: 0, duration: 0, volume: 1, paused: true, buffered: { length: 0, end: () => 0, start: () => 0 },
+      play: async () => {}, pause() {}, load() {}, addEventListener() {}, removeEventListener() {},
+    })
+    for (const shuffle of [false, true]) {
+      _resetRadio()
+      const engine = new AudioEngine(el, (t) => t.id, () => null)
+      let n = 0
+      const fetchFn = vi.fn(async () => result([`r${n++}`, `r${n++}`, `r${n++}`]))
+      if (shuffle) engine.toggleShuffle()
+      const stop = startRadioRefill(engine, fetchFn, () => ({ kind: 'radio', id: 'artist:bonobo' }))
+      await startRadio({ kind: 'artist', id: 'x' }, (t, i) => engine.playTrackList(t, i), {}, fetchFn)
+      engine.enqueueNext([track('mine')])
+      await vi.waitFor(() => expect(engine.getState().queue.length).toBeGreaterThan(6))
+      engine.next()
+      expect(engine.getState().current?.id).toBe('mine')
+      expect(currentStation()).not.toBeNull()
+      stop()
+    }
   })
 })

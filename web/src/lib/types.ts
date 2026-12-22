@@ -1,3 +1,11 @@
+/** Loudness values from a file's tags: gains in dB, peaks linear. */
+export interface ReplayGain {
+  trackGain?: number
+  trackPeak?: number
+  albumGain?: number
+  albumPeak?: number
+}
+
 export interface Track {
   id: string
   title: string
@@ -14,6 +22,7 @@ export interface Track {
   contentType: string
   isrc?: string
   artistExternalId?: string
+  replayGain?: ReplayGain
 }
 
 export interface Album {

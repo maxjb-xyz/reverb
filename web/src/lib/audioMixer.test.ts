@@ -16,6 +16,10 @@ class FakeParam {
     this.value = curve[curve.length - 1]
     this.events.push(['curve', Array.from(curve), t, d])
   }
+  setTargetAtTime(v: number, t: number, c: number) {
+    this.value = v
+    this.events.push(['target', v, t, c])
+  }
   linearRampToValueAtTime(v: number, t: number) {
     this.value = v
     this.events.push(['ramp', v, t])
@@ -26,6 +30,15 @@ class FakeNode {
   connect(n: unknown) {
     this.out.push(n)
   }
+  disconnect() {
+    this.out = []
+  }
+}
+class FakeFilter extends FakeNode {
+  type = ''
+  frequency = new FakeParam()
+  Q = new FakeParam()
+  gain = new FakeParam()
 }
 class FakeGain extends FakeNode {
   gain = new FakeParam()
@@ -45,6 +58,12 @@ class FakeContext {
     const g = new FakeGain()
     this.gains.push(g)
     return g
+  }
+  filters: FakeFilter[] = []
+  createBiquadFilter() {
+    const f = new FakeFilter()
+    this.filters.push(f)
+    return f
   }
   createMediaElementSource(el: unknown) {
     const node = new FakeNode()
@@ -161,6 +180,32 @@ describe('createWebAudioMixer', () => {
     expect(music.gain.value).toBe(0.25)
     m.duckMusic(1, 300)
     expect(music.gain.value).toBe(1)
+  })
+
+  it('puts the equalizer after the music bus, with headroom, and takes it out again', () => {
+    vi.stubGlobal('AudioContext', FakeContext)
+    const m = createWebAudioMixer()!
+    m.setEqualizer(null)
+    expect(FakeContext.made).toHaveLength(0) // off costs nothing
+    m.connect(new Audio())
+    const ctx = FakeContext.made[0]
+    const music = ctx.gains[0]
+    const gains = [6, 6, 0, 0, 0, 0, 0, 0, 0, -3]
+    m.setEqualizer(gains)
+    const pre = ctx.gains[2]
+    expect(music.out).toEqual([pre])
+    expect(pre.gain.value).toBeLessThan(10 ** (-6 / 20)) // more than one band's boost
+    expect(ctx.filters.map((f) => f.gain.value)).toEqual(gains)
+    // In a row to the speakers.
+    expect(pre.out).toEqual([ctx.filters[0]])
+    expect(ctx.filters[0].out).toEqual([ctx.filters[1]])
+    expect(ctx.filters[9].out).toEqual([ctx.destination])
+    m.setEqualizer(null)
+    expect(music.out).toEqual([ctx.destination])
+    m.setEqualizer([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    expect(ctx.filters).toHaveLength(10) // reused
+    expect(music.out).toEqual([pre])
+    expect(pre.gain.value).toBeCloseTo(1)
   })
 
   it('resumes a suspended context', () => {
