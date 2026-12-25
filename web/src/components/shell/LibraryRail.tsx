@@ -103,7 +103,7 @@ export function LibraryRail() {
             <LibItem
               art={<LikedCover size={48} />}
               name="Liked Songs"
-              meta={`Playlist · ${likedCount.toLocaleString()} songs`}
+              meta={`Playlist · ${likedCount.toLocaleString()} ${likedCount === 1 ? 'song' : 'songs'}`}
               isPlaying={false}
               onClick={() => navigate('/liked')}
             />

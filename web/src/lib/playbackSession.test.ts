@@ -87,6 +87,7 @@ function remote(over: Partial<RemoteState> = {}): RemoteState {
 }
 
 beforeEach(() => {
+  localStorage.removeItem('reverb.playedoffline.v1')
   resetPlaybackSession()
   sent = []
   engine = newEngine()
@@ -165,6 +166,33 @@ describe('playback session', () => {
     session({ activeDeviceId: '', state: remote({ playing: false }) })
     expect(lastOf('playback.claim')).toBeDefined()
     expect(engine.getState().current?.id).toBe('9')
+  })
+
+  it('after listening offline and reloading, this queue wins over the older account one', () => {
+    engine.playTrackList([track('9')], 0)
+    detach()
+    // Reload: the saved queue is back, paused.
+    resetPlaybackSession()
+    engine = newEngine()
+    engine.restore({ queue: [track('9')], index: 0, positionMs: 5000, volume: 1, shuffle: false, repeat: 'off' })
+    detach = attachEngine(engine)
+    connect()
+    session({ state: remote({ playing: false, updatedAt: Date.now() - 60_000 }) })
+    expect(engine.getState().current?.id).toBe('9')
+    expect(lastOf('playback.claim')?.payload).toMatchObject({ playing: false, index: 0 })
+    // Once told, the account is the reference again.
+    setPlaybackTransport(null)
+    connect()
+    session({ state: remote({ playing: false }) })
+    expect(engine.getState().current?.id).toBe('b')
+  })
+
+  it('an account queue used after the offline listening wins', () => {
+    engine.playTrackList([track('9')], 0)
+    engine.pause()
+    connect()
+    session({ state: remote({ playing: false, updatedAt: Date.now() + 60_000 }) })
+    expect(engine.getState().current?.id).toBe('b')
   })
 
   it('takes over on activate and reports at once', () => {

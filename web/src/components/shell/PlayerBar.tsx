@@ -168,7 +168,15 @@ export function PlayerBar() {
     function onKey(e: KeyboardEvent) {
       if (!current) return
       const el = e.target as HTMLElement | null
-      if (el instanceof HTMLElement && el.closest('input, textarea, select, button, [role], [contenteditable="true"]')) return
+      const inside = (selector: string) => el instanceof HTMLElement && !!el.closest(selector)
+      // Letters mean nothing to buttons and rows, so they work with one focused.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !inside('input:not([type="range"]), textarea, select, [role="menu"], [role="dialog"], [contenteditable="true"]')) {
+        const key = e.key.toLowerCase()
+        if (key === 'l') return void toggleLike(current)
+        if (key === 'q') return togglePanel('queue')
+        if (key === 'm') return muteRef.current()
+      }
+      if (inside('input, textarea, select, button, [role], [contenteditable="true"]')) return
       if (e.code === 'Space') {
         e.preventDefault()
         toggle()
@@ -184,14 +192,6 @@ export function PlayerBar() {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
         seekMs(Math.max(0, currentTimeMs - 5000))
-      } else if (e.ctrlKey || e.metaKey || e.altKey) {
-        return // browser shortcuts such as Ctrl+L
-      } else if (e.key.toLowerCase() === 'l') {
-        void toggleLike(current)
-      } else if (e.key.toLowerCase() === 'q') {
-        togglePanel('queue')
-      } else if (e.key.toLowerCase() === 'm') {
-        muteRef.current()
       }
     }
     window.addEventListener('keydown', onKey)

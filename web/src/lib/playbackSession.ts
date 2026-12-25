@@ -248,8 +248,49 @@ function structuralKey(st: PlayerState): string {
   return `${st.queue.length}|${st.queue.map((t) => (t.queued ? `${t.id}*` : t.id)).join(',')}|${st.index}|${st.playing}|${st.shuffle}|${st.repeat}|${st.volume}`
 }
 
+// Music played while the server was out of reach. The account doesn't know about
+// it, so after a reload this device's own queue is the newer one.
+const OFFLINE_KEY = 'reverb.playedoffline.v1'
+let offlineNotedAt = 0
+
+function noteOfflinePlay(st: PlayerState) {
+  const now = Date.now()
+  if (!st.playing || !st.current || now - offlineNotedAt < 5000) return
+  offlineNotedAt = now
+  try {
+    localStorage.setItem(OFFLINE_KEY, String(now))
+  } catch {
+    // blocked storage: the account's queue comes back instead
+  }
+}
+
+function forgetOfflinePlay() {
+  offlineNotedAt = 0
+  try {
+    localStorage.removeItem(OFFLINE_KEY)
+  } catch {
+    // as above
+  }
+}
+
+/** Whether this device played on its own after the account's state was saved. */
+function playedSince(remote: RemoteState | null | undefined, clockOffsetMs: number): boolean {
+  try {
+    const at = Number(localStorage.getItem(OFFLINE_KEY))
+    return at > 0 && at + clockOffsetMs > (remote?.updatedAt ?? 0)
+  } catch {
+    return false
+  }
+}
+
+function claim(st: PlayerState) {
+  frame('playback.claim', report(st))
+  pendingClaim = true
+  useSession.setState((s) => ({ activeDeviceId: s.deviceId }))
+}
+
 function onEngineState(st: PlayerState) {
-  if (!send) return
+  if (!send) return noteOfflinePlay(st)
   const s = useSession.getState()
   const startedPlaying = st.playing && !wasPlaying
   wasPlaying = st.playing
@@ -375,20 +416,21 @@ export function handlePlaybackFrame(type: string, payload: unknown): boolean {
       }
       if (firstSession) {
         firstSession = false
+        const newer = playedSince(f.state, useSession.getState().clockOffsetMs)
+        forgetOfflinePlay()
         if (local.playing) {
           if (active === '') {
             // Back after a dropped connection, still playing: keep the session.
-            frame('playback.claim', report(local))
-            pendingClaim = true
-            useSession.setState({ activeDeviceId: s.deviceId })
+            claim(local)
           } else if (active !== s.deviceId) {
             // Another device took over while we were cut off.
             wasPlaying = false
             e.pause()
           }
         } else if (active === '') {
+          if (newer && local.queue.length > 0) claim(local)
           // Pick up where the account left off, paused.
-          adoptAccount()
+          else adoptAccount()
         }
       } else if (active !== '' && active !== s.deviceId && prevActive === s.deviceId && local.playing) {
         // Someone else took over without a deactivate reaching us first.
@@ -506,5 +548,6 @@ export function resetPlaybackSession() {
   wasPlaying = false
   pendingClaim = false
   windowStart = 0
+  offlineNotedAt = 0
   useSession.setState({ connected: false, devices: [], activeDeviceId: '', remote: null, clockOffsetMs: 0 })
 }

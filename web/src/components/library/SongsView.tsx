@@ -1,6 +1,6 @@
 import { useQueries } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getSongs, type SongSort } from '../../lib/libraryApi'
+import { getSongs, type SongPage, type SongSort } from '../../lib/libraryApi'
 import { usePlayer } from '../../lib/playerStore'
 import { useToastStore } from '../../lib/toastStore'
 import { useWindowedRows } from '../../lib/useWindowedRows'
@@ -41,7 +41,8 @@ export function SongsView({ query, sort, onError }: Props) {
       queryKey: ['library', 'songs', query, sort, n],
       queryFn: () => getSongs({ ...base, offset: n * PAGE, limit: PAGE }),
       staleTime: 60_000,
-      refetchInterval: (q: { state: { data?: { indexing: boolean } } }) => (q.state.data?.indexing ? 2000 : (false as const)),
+      // An empty library fills in by itself once the server has read it.
+      refetchInterval: (q: { state: { data?: SongPage } }) => (q.state.data?.total === 0 && !query ? 3000 : (false as const)),
     })),
   })
   const head = results.find((r) => r.data)?.data

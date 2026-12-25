@@ -50,7 +50,7 @@ export default function Liked() {
     <div className="space-y-6">
       <PageHero onVisibleChange={(v) => setHeroGone(!v)}>
         <header className="relative z-10 flex items-end gap-4 pt-2 sm:gap-6">
-          <LikedCover className="h-28 w-28 !aspect-auto shadow-cover sm:h-44 sm:w-44" />
+          <LikedCover className="h-28 w-28 shadow-cover sm:h-44 sm:w-44" />
           <div className="min-w-0 pb-1">
             <span className="text-xs font-semibold uppercase tracking-widest text-text-muted">Playlist</span>
             <h1 className="truncate text-3xl font-black leading-tight tracking-tight text-text-primary sm:text-4xl">Liked Songs</h1>

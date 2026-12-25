@@ -148,6 +148,17 @@ describe('PlayerBar (shell)', () => {
     expect(useUI.getState().rightPanel).toBe('nowplaying')
   })
 
+  it('Q opens the queue with a button focused, but not while typing', () => {
+    render(<><PlayerBar /><input aria-label="box" /></>)
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'box' }), { key: 'q' })
+    expect(useUI.getState().rightPanel).toBe(null)
+    fireEvent.keyDown(document.body, { key: 'q', ctrlKey: true })
+    expect(useUI.getState().rightPanel).toBe(null)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Next' }), { key: 'q' })
+    expect(useUI.getState().rightPanel).toBe('queue')
+    act(() => useUI.getState().closePanel())
+  })
+
   it('toggles the cinema view from the expand button', () => {
     render(<PlayerBar />)
     fireEvent.click(screen.getByLabelText('Full screen'))

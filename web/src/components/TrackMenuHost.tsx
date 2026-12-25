@@ -115,7 +115,7 @@ function Menu({ req, onClose, onAdd }: { req: TrackMenuRequest; onClose(): void;
         aria-label={`Options for ${heading}`}
         style={{ '--x': `${pos?.left ?? 0}px`, '--y': `${pos?.top ?? 0}px`, visibility: pos ? undefined : 'hidden' } as React.CSSProperties}
         className={[
-          'fixed z-[61] border border-white/[.06] bg-raised/95 p-1 shadow-pop backdrop-blur-xl',
+          'fixed z-[61] border border-white/[.06] bg-raised p-1 shadow-pop md:bg-raised/95 md:backdrop-blur-xl',
           'max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85dvh] max-md:overflow-y-auto max-md:rounded-t-2xl max-md:p-2 max-md:pb-[calc(env(safe-area-inset-bottom)+12px)]',
           'md:left-[var(--x)] md:top-[var(--y)] md:w-60 md:rounded-xl',
         ].join(' ')}
