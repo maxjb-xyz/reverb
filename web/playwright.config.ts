@@ -11,6 +11,9 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173',
     trace: 'on-first-retry',
+    // The service worker fetches on the page's behalf, which page.route() can't
+    // see: from the second page load on, API calls would skip the mocks.
+    serviceWorkers: 'block',
     // PlayerBar is `hidden md:flex`; use a desktop viewport so it renders.
     viewport: { width: 1280, height: 800 },
   },
