@@ -10,6 +10,7 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/analysis"
 	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/library"
+	"github.com/maxjb-xyz/reverb/internal/loudness"
 	"github.com/maxjb-xyz/reverb/internal/search"
 )
 
@@ -39,5 +40,20 @@ func libraryAudio(live func() (library.LibraryAdapter, []search.SearchSource)) a
 			name += "." + suffix
 		}
 		return name, h.Body, nil
+	}
+}
+
+// libraryReplayGain reads a song's ReplayGain tag through the current library,
+// when that library exposes them.
+func libraryReplayGain(live func() (library.LibraryAdapter, []search.SearchSource)) loudness.TagSource {
+	return func(ctx context.Context, id string) (float64, bool, error) {
+		lib, _ := live()
+		rg, ok := lib.(interface {
+			ReplayGain(ctx context.Context, id string) (float64, bool, error)
+		})
+		if !ok {
+			return 0, false, nil
+		}
+		return rg.ReplayGain(ctx, id)
 	}
 }

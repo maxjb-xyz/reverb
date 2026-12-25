@@ -193,6 +193,14 @@ type LibraryTrackGenre struct {
 	GenreKey       string `json:"genre_key"`
 }
 
+type LikedTrack struct {
+	UserID         string `json:"user_id"`
+	CatalogID      string `json:"catalog_id"`
+	LibraryTrackID string `json:"library_track_id"`
+	Track          string `json:"track"`
+	LikedAt        int64  `json:"liked_at"`
+}
+
 type ListenEvent struct {
 	ID             string `json:"id"`
 	UserID         string `json:"user_id"`
@@ -382,6 +390,14 @@ type TrackFeature struct {
 	Energy         float64 `json:"energy"`
 	Error          string  `json:"error"`
 	AnalyzedAt     int64   `json:"analyzed_at"`
+}
+
+type TrackLoudness struct {
+	LibraryTrackID string  `json:"library_track_id"`
+	GainDb         float64 `json:"gain_db"`
+	Source         string  `json:"source"`
+	Error          string  `json:"error"`
+	MeasuredAt     int64   `json:"measured_at"`
 }
 
 type User struct {

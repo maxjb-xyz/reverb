@@ -32,9 +32,11 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/library/embedded"
 	"github.com/maxjb-xyz/reverb/internal/library/lyrics"
 	"github.com/maxjb-xyz/reverb/internal/library/subsonic"
+	"github.com/maxjb-xyz/reverb/internal/likes"
 	"github.com/maxjb-xyz/reverb/internal/llm"
 	anthropicllm "github.com/maxjb-xyz/reverb/internal/llm/anthropic"
 	"github.com/maxjb-xyz/reverb/internal/llm/openaichat"
+	"github.com/maxjb-xyz/reverb/internal/loudness"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 	"github.com/maxjb-xyz/reverb/internal/notification"
 	"github.com/maxjb-xyz/reverb/internal/play"
@@ -285,6 +287,10 @@ func main() {
 	playSvc := play.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
 	statsSvc := play.NewStats(st.Q())
 	tasteSvc := taste.NewService(st.Q(), catalogSvc, time.Now, uuid.NewString)
+	likesSvc := likes.NewService(st.Q(), catalogSvc, resolverSvc, tasteSvc, time.Now)
+	loudnessSvc := loudness.New(st.Q(), libraryReplayGain(reloader.servicesProvider()),
+		loudness.AudioSource(libraryAudio(reloader.servicesProvider())), loudness.FFmpeg(os.Getenv("REVERB_FFMPEG_PATH")), time.Now)
+	loudnessSvc.Start(ctx)
 	engineSvc := engine.New(st.Q(), tasteSvc, indexSvc, func() []search.ArtistTopTracksProvider {
 		_, sources := engineLive()
 		var out []search.ArtistTopTracksProvider
@@ -374,6 +380,8 @@ func main() {
 		Stats:         statsSvc,
 		Scrobble:      scrobbleSvc,
 		Taste:         tasteSvc,
+		Likes:         likesSvc,
+		Loudness:      loudnessSvc,
 		LibIndex:      indexSvc,
 		Engine:        engineSvc,
 		Mixes:         mixSvc,

@@ -82,11 +82,27 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	s.serveCover(w, r, lib, id, size)
 }
 
+// streamOpts reads the quality a client asked for: maxBitRate in kbps with an
+// optional format (mp3 unless given). Without maxBitRate the original file is
+// served untouched.
+func streamOpts(r *http.Request) core.StreamOpts {
+	kbps, err := strconv.Atoi(r.URL.Query().Get("maxBitRate"))
+	if err != nil || kbps <= 0 {
+		return core.StreamOpts{}
+	}
+	o := core.StreamOpts{MaxBitRate: min(max(kbps, 32), 320), Format: "mp3"}
+	switch f := r.URL.Query().Get("format"); f {
+	case "opus", "aac":
+		o.Format = f
+	}
+	return o
+}
+
 // serveStream is the shared adapter-calling body for handleStream and its
 // canonical-id resolution path. It threads the Range header and copies back
 // all relevant response headers.
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, lib library.LibraryAdapter, backendID string) {
-	handle, err := lib.Stream(r.Context(), backendID, core.StreamOpts{}, r.Header.Get("Range"))
+	handle, err := lib.Stream(r.Context(), backendID, streamOpts(r), r.Header.Get("Range"))
 	if err != nil {
 		if errors.Is(err, core.ErrLibraryItemNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

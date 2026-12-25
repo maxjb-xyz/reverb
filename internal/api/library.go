@@ -15,7 +15,7 @@ type artistBrowser interface {
 	GetArtistsBrowse(ctx context.Context) ([]core.Artist, error)
 }
 type albumBrowser interface {
-	GetAlbumsBrowse(ctx context.Context, listType string, size int) ([]core.Album, error)
+	GetAlbumsBrowse(ctx context.Context, listType string, size, offset int) ([]core.Album, error)
 }
 
 // libraryReady returns the active library adapter, or writes a 503 and returns
@@ -111,7 +111,8 @@ func (s *Server) handleLibraryAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	listType := r.URL.Query().Get("type")
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	albs, err := br.GetAlbumsBrowse(r.Context(), listType, size)
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	albs, err := br.GetAlbumsBrowse(r.Context(), listType, size, offset)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

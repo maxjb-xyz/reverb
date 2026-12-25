@@ -369,8 +369,9 @@ func (a *Adapter) GetArtistsBrowse(ctx context.Context) ([]core.Artist, error) {
 }
 
 // GetAlbumsBrowse returns albums via Subsonic getAlbumList2 (listType e.g.
-// "newest", "frequent", "recent", "alphabeticalByName"). size defaults to 50.
-func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size int) ([]core.Album, error) {
+// "newest", "frequent", "recent", "alphabeticalByName"). size defaults to 50 (servers cap it at 500); offset
+// skips that many albums.
+func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size, offset int) ([]core.Album, error) {
 	if listType == "" {
 		listType = "newest"
 	}
@@ -380,6 +381,9 @@ func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size int
 	params := url.Values{}
 	params.Set("type", listType)
 	params.Set("size", strconv.Itoa(size))
+	if offset > 0 {
+		params.Set("offset", strconv.Itoa(offset))
+	}
 	var resp subsonicResponse
 	if err := a.client.GetJSON(ctx, "getAlbumList2", params, &resp); err != nil {
 		return nil, err
@@ -391,6 +395,26 @@ func (a *Adapter) GetAlbumsBrowse(ctx context.Context, listType string, size int
 		}
 	}
 	return out, nil
+}
+
+// ReplayGain returns a song's ReplayGain track gain in dB, from its tags. ok is
+// false when the song has none. A gain of exactly 0 without a peak is how some
+// servers say "no tag".
+func (a *Adapter) ReplayGain(ctx context.Context, id string) (gain float64, ok bool, err error) {
+	params := url.Values{}
+	params.Set("id", id)
+	var resp subsonicResponse
+	if err := a.client.GetJSON(ctx, "getSong", params, &resp); err != nil {
+		return 0, false, err
+	}
+	if resp.Song == nil || resp.Song.ReplayGain == nil || resp.Song.ReplayGain.TrackGain == nil {
+		return 0, false, nil
+	}
+	rg := resp.Song.ReplayGain
+	if *rg.TrackGain == 0 && (rg.TrackPeak == nil || *rg.TrackPeak == 0 || *rg.TrackPeak == 1) {
+		return 0, false, nil
+	}
+	return *rg.TrackGain, true, nil
 }
 
 // LocalTrackPath resolves a track ID to an absolute filesystem path, for the

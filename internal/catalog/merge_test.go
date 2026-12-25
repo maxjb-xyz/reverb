@@ -445,8 +445,29 @@ func TestMerge_RepointsTasteRefs(t *testing.T) {
 		}
 	}
 
+	// Likes: u1 liked both, u2 only the loser.
+	for _, l := range []db.UpsertLikeParams{
+		{UserID: u1, CatalogID: loser, LibraryTrackID: "l", Track: "{}", LikedAt: 1},
+		{UserID: u1, CatalogID: winner, LibraryTrackID: "w", Track: "{}", LikedAt: 2},
+		{UserID: u2, CatalogID: loser, LibraryTrackID: "l", Track: "{}", LikedAt: 3},
+	} {
+		if err := q.UpsertLike(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := s.merge(ctx, loser, winner); err != nil {
 		t.Fatalf("merge: %v", err)
+	}
+
+	for user, lib := range map[string]string{u1: "w", u2: "l"} {
+		likes, err := q.ListLikes(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(likes) != 1 || likes[0].CatalogID != winner || likes[0].LibraryTrackID != lib {
+			t.Fatalf("%s likes after merge = %+v; want one on winner from %s", user, likes, lib)
+		}
 	}
 
 	events, err := q.ListListenEventsSince(ctx, db.ListListenEventsSinceParams{UserID: u1})

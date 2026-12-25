@@ -29,6 +29,7 @@ type Querier interface {
 	ListPlaysForTaste(ctx context.Context, arg db.ListPlaysForTasteParams) ([]db.ListPlaysForTasteRow, error)
 	InsertTasteSignal(ctx context.Context, arg db.InsertTasteSignalParams) error
 	ListTasteSignalsSince(ctx context.Context, arg db.ListTasteSignalsSinceParams) ([]db.ListTasteSignalsSinceRow, error)
+	ListLikesForTaste(ctx context.Context, userID string) ([]db.ListLikesForTasteRow, error)
 	UpsertTasteFeedback(ctx context.Context, arg db.UpsertTasteFeedbackParams) error
 	DeleteTasteFeedback(ctx context.Context, arg db.DeleteTasteFeedbackParams) error
 	ListTasteFeedback(ctx context.Context, userID string) ([]db.ListTasteFeedbackRow, error)
@@ -97,6 +98,10 @@ func (s *Service) invalidate(userID string) {
 	delete(s.cache, userID)
 	s.mu.Unlock()
 }
+
+// Invalidate drops the user's cached profile. Call it after changing taste
+// data this service doesn't write itself (Liked Songs).
+func (s *Service) Invalidate(userID string) { s.invalidate(userID) }
 
 func (s *Service) canonical(ctx context.Context, t TrackRef) (string, error) {
 	return s.cat.CanonicalFor(ctx, catalog.Identity{
@@ -307,6 +312,15 @@ func (s *Service) load(ctx context.Context, userID string, at time.Time) (Inputs
 	}
 	for _, g := range sigs {
 		in.Signals = append(in.Signals, Signal{Kind: g.Kind, CatalogID: g.CatalogID, Title: g.Title, Artist: g.Artist, ArtistKey: g.ArtistKey, CreatedAt: g.CreatedAt})
+	}
+
+	// Likes stand until taken back, however long ago they were given.
+	likes, err := s.q.ListLikesForTaste(ctx, userID)
+	if err != nil {
+		return in, err
+	}
+	for _, l := range likes {
+		in.Signals = append(in.Signals, Signal{Kind: SignalLike, CatalogID: l.CatalogID, LibraryTrackID: l.LibraryTrackID, Title: l.Title, Artist: l.Artist, CreatedAt: l.LikedAt})
 	}
 
 	in.Feedback, err = s.ListFeedback(ctx, userID)

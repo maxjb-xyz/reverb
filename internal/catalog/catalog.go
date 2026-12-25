@@ -48,6 +48,9 @@ type Querier interface {
 	// merge never splits or drops a user's taste history.
 	RepointListenEvents(ctx context.Context, arg db.RepointListenEventsParams) error
 	RepointTasteSignals(ctx context.Context, arg db.RepointTasteSignalsParams) error
+	// RepointLikes and DeleteLikesForCatalog move Liked Songs to the winner.
+	RepointLikes(ctx context.Context, arg db.RepointLikesParams) error
+	DeleteLikesForCatalog(ctx context.Context, catalogID string) error
 	RepointTrackFeedback(ctx context.Context, arg db.RepointTrackFeedbackParams) error
 	DeleteTrackFeedbackFor(ctx context.Context, targetKey string) error
 }

@@ -131,9 +131,55 @@ paths:
       responses: { "200": { description: ok }, "404": { description: not found } }
   /library/albums:
     get:
-      summary: List albums
-      parameters: [{ name: type, in: query, required: false, schema: { type: string } }]
+      summary: List albums, a page at a time
+      parameters:
+        - { name: type, in: query, required: false, schema: { type: string }, description: "Subsonic list type: newest (default), alphabeticalByName, alphabeticalByArtist, frequent, recent, ..." }
+        - { name: size, in: query, required: false, schema: { type: integer }, description: "default 50, most servers allow up to 500" }
+        - { name: offset, in: query, required: false, schema: { type: integer } }
       responses: { "200": { description: ok } }
+  /library/tracks:
+    get:
+      summary: >
+        Every song in the library, sorted and filtered, a page at a time. Served
+        from the local index, which follows library scans; indexing is true while
+        the first index is being built.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "words that must all appear in the title, artist or album" }
+        - { name: sort, in: query, schema: { type: string, enum: [title, artist, album, added, duration, random] } }
+        - { name: dir, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 500 } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses: { "200": { description: "{ total, tracks, indexing }" }, "503": { description: index unavailable } }
+  /library/loudness:
+    get:
+      summary: >
+        Volume levelling: decibels to turn each song up or down so songs play
+        equally loud (about -14 LUFS), from ReplayGain tags or measured in the
+        background. Ask again shortly for songs in pending; songs in neither list
+        can't be measured.
+      parameters: [{ name: ids, in: query, required: true, schema: { type: string }, description: "comma-separated song ids, at most 20" }]
+      responses: { "200": { description: "{ gains: { id: dB }, pending: [id] }" } }
+  /likes:
+    get:
+      summary: The session user's Liked Songs, newest first
+      responses: { "200": { description: "{ tracks: [Track plus catalogId, likedAt (unix seconds) and missing when it left the library] }" } }
+    put:
+      summary: Like songs (up to 1000). Takes back a thumbs-down on them. Liking again is a no-op.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tracks]
+              properties:
+                tracks: { type: array, items: { type: object, required: [id, title] } }
+      responses: { "204": { description: liked }, "400": { description: a song has no id or title } }
+  /likes/{id}:
+    delete:
+      summary: Unlike a song by its library or catalog id
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: removed (or was not liked) } }
   /library/track/{id}/peaks:
     get:
       summary: Waveform peaks for a local track (computed on demand; embedded library only)
@@ -198,7 +244,10 @@ paths:
   /stream/{id}:
     get:
       summary: Stream/transcode-proxy a library track by id (Range supported)
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: maxBitRate, in: query, schema: { type: integer, minimum: 32, maximum: 320 }, description: "transcode to at most this many kbps; the original file when left out" }
+        - { name: format, in: query, schema: { type: string, enum: [mp3, opus, aac] }, description: "with maxBitRate; mp3 by default" }
       responses: { "200": { description: audio bytes }, "206": { description: partial content }, "404": { description: not found } }
   /cover/{id}:
     get:

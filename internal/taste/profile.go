@@ -27,6 +27,7 @@ const (
 	SignalPlaylistAdd = "playlist_add"
 	SignalDownload    = "download"
 	SignalRequest     = "request"
+	SignalLike        = "like"
 )
 
 // Feedback targets.
@@ -60,6 +61,8 @@ type Weights struct {
 	PlaylistAdd     float64
 	Download        float64
 	Request         float64
+	Like            float64
+	LikeFloor       float64 // a like is a standing choice: it never fades below this share
 	HalfLife        time.Duration
 }
 
@@ -76,6 +79,8 @@ var DefaultWeights = Weights{
 	PlaylistAdd:     3.0,
 	Download:        2.0,
 	Request:         2.0,
+	Like:            4.0,
+	LikeFloor:       0.5,
 	HalfLife:        180 * 24 * time.Hour,
 }
 
@@ -105,12 +110,13 @@ type Play struct {
 
 // Signal is a stored taste signal. CatalogID empty means artist-level.
 type Signal struct {
-	Kind      string
-	CatalogID string
-	Title     string
-	Artist    string
-	ArtistKey string
-	CreatedAt int64
+	Kind           string
+	CatalogID      string
+	LibraryTrackID string
+	Title          string
+	Artist         string
+	ArtistKey      string
+	CreatedAt      int64
 }
 
 // Feedback is a stored thumbs-down.
@@ -346,10 +352,16 @@ func BuildWith(userID string, at time.Time, in Inputs, w Weights) *Profile {
 			v = w.Download
 		case SignalRequest:
 			v = w.Request
+		case SignalLike:
+			v = w.Like
 		default:
 			continue
 		}
-		v *= decay(s.CreatedAt)
+		d := decay(s.CreatedAt)
+		if s.Kind == SignalLike {
+			d = math.Max(d, w.LikeFloor)
+		}
+		v *= d
 		key := s.ArtistKey
 		if key == "" {
 			key = ArtistKey(s.Artist)
@@ -357,7 +369,7 @@ func BuildWith(userID string, at time.Time, in Inputs, w Weights) *Profile {
 		a := artist(key, matching.PrimaryArtist(s.Artist))
 		var t *TrackTaste
 		if s.CatalogID != "" {
-			t = track(s.CatalogID, s.Title, s.Artist, "")
+			t = track(s.CatalogID, s.Title, s.Artist, s.LibraryTrackID)
 		}
 		add(t, a, v)
 	}

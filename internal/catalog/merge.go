@@ -80,6 +80,14 @@ func (s *Service) repointCanonicalRefs(ctx context.Context, winner, loser string
 		return err
 	}
 
+	// 6. Repoint Liked Songs (FK-constrained). A user who liked both keeps one like.
+	if err := s.q.RepointLikes(ctx, db.RepointLikesParams{CatalogID: winner, CatalogID_2: loser}); err != nil {
+		return err
+	}
+	if err := s.q.DeleteLikesForCatalog(ctx, loser); err != nil {
+		return err
+	}
+
 	return nil
 }
 

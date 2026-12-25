@@ -21,6 +21,8 @@ import (
 	"github.com/maxjb-xyz/reverb/internal/events"
 	"github.com/maxjb-xyz/reverb/internal/libindex"
 	"github.com/maxjb-xyz/reverb/internal/library"
+	"github.com/maxjb-xyz/reverb/internal/likes"
+	"github.com/maxjb-xyz/reverb/internal/loudness"
 	"github.com/maxjb-xyz/reverb/internal/mixes"
 	"github.com/maxjb-xyz/reverb/internal/notification"
 	"github.com/maxjb-xyz/reverb/internal/play"
@@ -174,6 +176,12 @@ type Deps struct {
 	// and serves per-user taste profiles. Nil in tests/legacy wiring — listen
 	// and feedback endpoints answer 503 and signal hooks are skipped.
 	Taste *taste.Service
+	// Likes keeps each user's Liked Songs. Nil in tests/legacy wiring — its
+	// endpoints answer 503.
+	Likes *likes.Service
+	// Loudness serves volume-levelling gains. Nil in tests/legacy wiring — the
+	// endpoint reports nothing known.
+	Loudness *loudness.Service
 	// LibIndex is the recommendation engine's library index and artist-
 	// similarity map. Nil in tests/legacy wiring — its endpoints answer 503.
 	LibIndex *libindex.Service
@@ -329,6 +337,11 @@ func (s *Server) routes() {
 			pr.Get("/library/artist/{id}", s.handleLibraryArtist)
 			pr.Get("/library/album/{id}", s.handleLibraryAlbum)
 			pr.Get("/library/albums", s.handleLibraryAlbums)
+			pr.Get("/library/tracks", s.handleLibraryTracks)
+			pr.Get("/library/loudness", s.handleLoudness)
+			pr.Get("/likes", s.handleListLikes)
+			pr.Put("/likes", s.handleLike)
+			pr.Delete("/likes/{id}", s.handleUnlike)
 			pr.Get("/library/track/{id}/peaks", s.handleTrackPeaks)
 			pr.Get("/library/track/{id}/lyrics", s.handleTrackLyrics)
 			pr.Get("/collection", s.handleCollection)

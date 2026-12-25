@@ -418,11 +418,37 @@ func TestGetArtistsBrowse(t *testing.T) {
 
 func TestGetAlbumsBrowse(t *testing.T) {
 	a := newTestAdapter(t)
-	albs, err := a.GetAlbumsBrowse(context.Background(), "newest", 10)
+	albs, err := a.GetAlbumsBrowse(context.Background(), "newest", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(albs) != 2 {
 		t.Fatalf("albums: %+v", albs)
+	}
+}
+
+func TestReplayGain(t *testing.T) {
+	for body, want := range map[string]struct {
+		gain float64
+		ok   bool
+	}{
+		`"replayGain":{"trackGain":-8.2,"trackPeak":0.98}`: {-8.2, true},
+		`"replayGain":{"trackGain":0,"trackPeak":0.5}`:     {0, true},
+		`"replayGain":{"trackGain":0,"trackPeak":1}`:       {0, false},
+		`"replayGain":{}`: {0, false},
+		`"title":"x"`:     {0, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","version":"1.16.1","song":{"id":"1",` + body + `}}}`))
+		}))
+		a := New()
+		if err := a.Init(map[string]any{"url": srv.URL, "username": "u", "password": "p"}); err != nil {
+			t.Fatal(err)
+		}
+		gain, ok, err := a.ReplayGain(context.Background(), "1")
+		if err != nil || gain != want.gain || ok != want.ok {
+			t.Errorf("%s = %v, %v, %v; want %+v", body, gain, ok, err, want)
+		}
+		srv.Close()
 	}
 }

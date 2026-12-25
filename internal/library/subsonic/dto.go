@@ -86,6 +86,11 @@ type childDTO struct {
 		Name string `json:"name"`
 	} `json:"genres"` // OpenSubsonic: every genre tag; classic servers only send Genre
 	Created string `json:"created"` // ISO-8601 time the file was added
+	// OpenSubsonic: the file's ReplayGain tags, absent when it has none.
+	ReplayGain *struct {
+		TrackGain *float64 `json:"trackGain"`
+		TrackPeak *float64 `json:"trackPeak"`
+	} `json:"replayGain"`
 }
 
 type albumDTO struct {

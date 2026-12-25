@@ -76,7 +76,7 @@ func (fakeLibrary) ScanStatus(ctx context.Context) (core.ScanStatus, error) {
 func (fakeLibrary) GetArtistsBrowse(ctx context.Context) ([]core.Artist, error) {
 	return []core.Artist{{ID: "ar1", Name: "Artist"}}, nil
 }
-func (fakeLibrary) GetAlbumsBrowse(ctx context.Context, listType string, size int) ([]core.Album, error) {
+func (fakeLibrary) GetAlbumsBrowse(ctx context.Context, listType string, size, offset int) ([]core.Album, error) {
 	return []core.Album{{ID: "al1", Name: "Album"}}, nil
 }
 
