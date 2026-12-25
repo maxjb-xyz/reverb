@@ -49,8 +49,19 @@ _The web player — queue, shuffle, repeat, seek, and keyboard shortcuts._
 
 - Unified library browsing (artists / albums / playlists) backed by a
   Subsonic/Navidrome server.
-- Gapless-feeling web player with queue, shuffle, repeat, seek, and keyboard
-  shortcuts.
+- Web player with near-gapless track changes or crossfade, volume levelling, a
+  sleep timer, autoplay of similar songs when the queue ends, and playback that
+  resumes by itself after a dropped connection.
+- A real queue: "Play next" and "Add to queue" from any song's menu (right-click
+  or "⋯"), drag to reorder, and your picks play before the rest of the album.
+- Liked Songs: a heart on every song, a page of its own, and likes that shape
+  radio and mixes.
+- Your whole library as albums, artists or one sortable, filterable song list.
+- Offline music: save albums, playlists or Liked Songs to the device with the
+  download arrow, then open Reverb and play them with no connection. Browsers
+  only allow this over HTTPS (or on `localhost`).
+- Streaming and offline quality per device, down to a 96 kbps data saver.
+- Keyboard shortcuts, including L (like), Q (queue) and M (mute).
 - Live synced lyrics from local LRC files or LRCLIB, with an in-player preview,
   fullscreen view, synchronized scrolling, and click-to-seek.
 - "Search Everywhere" with live per-source streaming (SSE) and library matching
