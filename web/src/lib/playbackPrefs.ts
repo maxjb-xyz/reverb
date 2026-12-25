@@ -43,7 +43,7 @@ function storage(): Storage | null {
   }
 }
 
-const isQuality = (v: unknown): v is StreamQuality => typeof v === 'string' && v in QUALITY_KBPS
+const isQuality = (v: unknown): v is StreamQuality => typeof v === 'string' && Object.hasOwn(QUALITY_KBPS, v)
 
 function parse(raw: string | null | undefined): PlaybackPrefs {
   if (!raw) return { ...DEFAULTS }
