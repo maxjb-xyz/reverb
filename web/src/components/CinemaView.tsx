@@ -8,6 +8,7 @@ import { useUI } from '../lib/uiStore'
 import { useActiveLyricLine } from '../lib/useActiveLyricLine'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
 import { usePeaks } from '../lib/peaksApi'
+import { useSeekDrag } from '../lib/useSeekDrag'
 import { Waveform } from './ui/Waveform'
 import { Cover } from './ui/Cover'
 import { Icon } from './ui/Icon'
@@ -29,6 +30,8 @@ export function CinemaView() {
   const durationMs = usePlayer((s) => s.durationMs)
   const palette = useAlbumPalette(current ? trackCoverUrl(current, 80) : undefined)
   const peaks = usePeaks(current?.id).data
+  const { previewMs, handlers } = useSeekDrag(durationMs, seekMs)
+  const shownMs = previewMs ?? currentTimeMs
   const [sideView, setSideView] = useState<'queue' | 'lyrics'>('queue')
   const { data: lyrics } = useLyrics(open ? current : null)
   const activeIndex = useActiveLyricLine(lyrics?.synced ? lyrics.lines : undefined)
@@ -61,12 +64,7 @@ export function CinemaView() {
         color: palette.text,
       }
     : undefined
-  const pct = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0
-  function seek(event: React.MouseEvent<HTMLDivElement>) {
-    if (durationMs <= 0) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    seekMs(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * durationMs)
-  }
+  const pct = durationMs > 0 ? (shownMs / durationMs) * 100 : 0
 
   // Keyboard operability for the slider role — mirrors PlayerBar's SeekBar
   // shortcuts (±5s via Arrow keys, Home/End to jump to the ends of the track).
@@ -147,14 +145,14 @@ export function CinemaView() {
       <div className="mx-auto w-full max-w-5xl">
         <div className="truncate text-3xl font-black text-text-primary">{current?.title ?? 'Nothing playing'}</div>
         <div className="mb-4 truncate text-sm text-text-secondary">{current?.artist ?? ''}</div>
-        <div className="mb-4 flex items-center justify-between text-xs tabular-nums text-text-muted"><span>{formatDuration(currentTimeMs)}</span><span>{formatDuration(durationMs)}</span></div>
-        <div role="slider" aria-label="Seek" aria-valuemin={0} aria-valuemax={durationMs} aria-valuenow={currentTimeMs} tabIndex={0} onClick={seek} onKeyDown={onSeekKeyDown} className={['group relative h-1 w-full cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', peaks?.length ? '' : 'bg-border-subtle'].join(' ')}>
+        <div className="mb-4 flex items-center justify-between text-xs tabular-nums text-text-muted"><span>{formatDuration(shownMs)}</span><span>{formatDuration(durationMs)}</span></div>
+        <div role="slider" aria-label="Seek" aria-valuemin={0} aria-valuemax={durationMs} aria-valuenow={currentTimeMs} tabIndex={0} {...handlers} onKeyDown={onSeekKeyDown} className="flex h-4 cursor-pointer touch-none select-none items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><div className={['group relative h-1 w-full rounded-full', peaks?.length ? '' : 'bg-border-subtle'].join(' ')}>
           {peaks?.length ? (
             <Waveform peaks={peaks} pct={pct} bars={160} className="h-8" />
           ) : (
             <div className="h-full rounded-full bg-text-primary" style={{ width: `${pct}%` }} />
           )}
-        </div>
+        </div></div>
         <div className="mt-6 flex items-center justify-center gap-8">
           <button type="button" aria-label="Previous" onClick={prev} className="flex h-11 w-11 items-center justify-center rounded-full text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><Icon name="prev" className="h-6 w-6" /></button>
           <button type="button" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle} className="flex h-16 w-16 items-center justify-center rounded-full bg-text-primary text-surface transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><Icon name={playing ? 'pause' : 'play'} className="h-7 w-7" /></button>

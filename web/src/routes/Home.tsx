@@ -194,6 +194,7 @@ export default function Home() {
   // Player state — use selectors to avoid re-renders on every scrubber tick
   const current = usePlayer((s) => s.current)
   const playTrackList = usePlayer((s) => s.playTrackList)
+  const playAll = usePlayer((s) => s.playAll)
 
   // ------------------------------------------------------------------
   // Derived data
@@ -249,12 +250,12 @@ export default function Home() {
   async function handleHeroPlay() {
     if (!heroAlbum) return
     const full = await api.get<Album>(`/library/album/${heroAlbum.id}`)
-    if (full.tracks?.length) playTrackList(full.tracks, 0)
+    if (full.tracks?.length) playAll(full.tracks)
   }
 
   async function handleAlbumPlay(album: Album) {
     const full = await api.get<Album>(`/library/album/${album.id}`)
-    if (full.tracks?.length) playTrackList(full.tracks, 0)
+    if (full.tracks?.length) playAll(full.tracks)
   }
 
   // ------------------------------------------------------------------

@@ -121,27 +121,31 @@ describe('PlayerBar (shell)', () => {
 
   // --- add-to-playlist control ---
 
-  it('shows the "Add to playlist" button when a track is current', () => {
+  it('shows the heart and the song menu when a track is current', () => {
     render(<PlayerBar />)
-    expect(screen.getByRole('button', { name: /add to playlist/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add to Liked Songs' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More options' })).toBeInTheDocument()
   })
 
-  it('hides the "Add to playlist" button when nothing is playing', () => {
+  it('hides the heart and the song menu when nothing is playing', () => {
     act(() => {
       usePlayer.getState().playTrackList([], 0)
     })
     render(<PlayerBar />)
-    expect(screen.queryByRole('button', { name: /add to playlist/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to Liked Songs' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument()
   })
 
   // --- right-panel toggling ---
 
-  it('Queue button toggles the nowplaying panel', () => {
+  it('Queue button toggles the queue, and the cover the now-playing panel', () => {
     render(<PlayerBar />)
     fireEvent.click(screen.getByRole('button', { name: /queue/i }))
-    expect(useUI.getState().rightPanel).toBe('nowplaying')
+    expect(useUI.getState().rightPanel).toBe('queue')
     fireEvent.click(screen.getByRole('button', { name: /queue/i }))
     expect(useUI.getState().rightPanel).toBe(null)
+    fireEvent.click(screen.getByRole('button', { name: 'Now playing view' }))
+    expect(useUI.getState().rightPanel).toBe('nowplaying')
   })
 
   it('toggles the cinema view from the expand button', () => {

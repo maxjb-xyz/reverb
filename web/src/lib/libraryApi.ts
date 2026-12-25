@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from './api'
-import type { Album, Artist, SearchResults, SyncedPlaylistDetail } from './types'
+import type { Album, Artist, SearchResults, SyncedPlaylistDetail, Track } from './types'
 
 export interface LibraryStatus {
   mode: string
@@ -81,6 +81,43 @@ export function useAlbums(type = 'newest', size?: number) {
     queryKey: ['library', 'albums', type, size ?? 0],
     queryFn: () => api.get<Album[]>(`/library/albums?${params.toString()}`),
   })
+}
+
+const ALBUM_PAGE = 500
+
+/** Every album in the library, newest first. */
+export function useAllAlbums() {
+  return useQuery({
+    queryKey: ['library', 'albums', 'all'],
+    queryFn: async () => {
+      const all: Album[] = []
+      const seen = new Set<string>()
+      for (;;) {
+        const page = await api.get<Album[]>(`/library/albums?type=newest&size=${ALBUM_PAGE}&offset=${all.length}`)
+        // A server that ignores offset sends the same page again: stop there.
+        const fresh = page.filter((a) => !seen.has(a.id))
+        fresh.forEach((a) => seen.add(a.id))
+        all.push(...fresh)
+        if (page.length < ALBUM_PAGE || fresh.length === 0) return all
+      }
+    },
+  })
+}
+
+export type SongSort = 'title' | 'artist' | 'album' | 'added' | 'duration'
+
+export interface SongPage {
+  total: number
+  tracks: Track[]
+  /** The song list is still being built for the first time. */
+  indexing: boolean
+}
+
+export function getSongs(p: { q: string; sort: SongSort | 'random'; desc?: boolean; offset?: number; limit: number }): Promise<SongPage> {
+  const params = new URLSearchParams({ sort: p.sort, limit: String(p.limit), offset: String(p.offset ?? 0) })
+  if (p.q) params.set('q', p.q)
+  if (p.desc) params.set('dir', 'desc')
+  return api.get<SongPage>(`/library/tracks?${params.toString()}`)
 }
 
 export function createPlaylist(name: string): Promise<SyncedPlaylistDetail> {

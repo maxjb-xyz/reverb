@@ -18,7 +18,7 @@ vi.mock('../../lib/api', () => ({
 }))
 const navigate = vi.fn()
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => navigate }))
-const player = { playTrackList: vi.fn(), toggleShuffle: vi.fn(), current: null, playing: false, shuffle: false }
+const player = { playTrackList: vi.fn(), playAll: vi.fn(), shuffleAll: vi.fn(), current: null, playing: false, shuffle: false }
 vi.mock('../../lib/playerStore', () => ({
   usePlayer: (sel: (s: typeof player) => unknown) => sel(player),
 }))
@@ -76,7 +76,7 @@ describe('MixesRow', () => {
     fireEvent.click(screen.getByText('Daily Mix 1'))
     expect(navigate).toHaveBeenCalledWith('/mix/m1')
     fireEvent.click(screen.getByRole('button', { name: /play daily mix 1/i }))
-    expect(player.playTrackList).toHaveBeenCalledWith([track('a'), track('b')], 0, { kind: 'mix', id: 'm1' })
+    expect(player.playAll).toHaveBeenCalledWith([track('a'), track('b')], { kind: 'mix', id: 'm1' })
     fireEvent.click(screen.getByText('New mix'))
     expect(await screen.findByRole('dialog', { name: 'New mix' })).toBeInTheDocument()
   })
@@ -148,7 +148,7 @@ describe('Mix page', () => {
     expect(screen.getByTestId('mix-tracks').textContent).toMatch(/^1\D/)
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument() // daily mixes are Reverb's
     fireEvent.click(screen.getAllByRole('button', { name: 'Play Daily Mix 1' })[0])
-    expect(player.playTrackList).toHaveBeenCalledWith([track('a'), track('b')], 0, { kind: 'mix', id: 'm1' })
+    expect(player.playAll).toHaveBeenCalledWith([track('a'), track('b')], { kind: 'mix', id: 'm1' })
   })
 
   it('refreshes, edits and deletes a custom mix', async () => {

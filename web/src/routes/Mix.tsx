@@ -29,8 +29,8 @@ export default function Mix() {
   const playTrackList = usePlayer((s) => s.playTrackList)
   const current = usePlayer((s) => s.current)
   const playing = usePlayer((s) => s.playing)
-  const shuffle = usePlayer((s) => s.shuffle)
-  const toggleShuffle = usePlayer((s) => s.toggleShuffle)
+  const playAll = usePlayer((s) => s.playAll)
+  const shuffleAll = usePlayer((s) => s.shuffleAll)
   const push = useToastStore((s) => s.push)
   const { refresh, remove } = useMixMutations()
   const [editing, setEditing] = useState(false)
@@ -53,11 +53,7 @@ export default function Mix() {
   const tracks = mixTracks(mix)
   const context = { kind: 'mix', id: mix.id }
   const play = (i = 0) => tracks.length && playTrackList(tracks, i, context)
-  const playShuffled = () => {
-    if (!tracks.length) return
-    if (!shuffle) toggleShuffle()
-    playTrackList(tracks, Math.floor(Math.random() * tracks.length), context)
-  }
+  const playShuffled = () => shuffleAll(tracks, context)
   const isDaily = mix.kind === 'daily'
   const kindLabel = isDaily ? 'Daily mix' : `Mix · ${laneLabel(mix.recipe.lane)}`
 
@@ -74,7 +70,7 @@ export default function Mix() {
               {tracks.length} songs · {updatedLabel(mix.generatedAt)}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Button variant="primary" onClick={() => play(0)} disabled={!tracks.length} aria-label={`Play ${mix.name}`}>
+              <Button variant="primary" onClick={() => playAll(tracks, context)} disabled={!tracks.length} aria-label={`Play ${mix.name}`}>
                 <Icon name="play" className="w-5 h-5 mr-1" />
                 Play
               </Button>
@@ -109,7 +105,7 @@ export default function Mix() {
           </div>
         </header>
       </PageHero>
-      <StickyHeroBar visible={heroGone} title={mix.name} rgb={palette?.rgb} onPlay={() => play(0)} playDisabled={!tracks.length} playLabel={`Play ${mix.name}`} />
+      <StickyHeroBar visible={heroGone} title={mix.name} rgb={palette?.rgb} onPlay={() => playAll(tracks, context)} playDisabled={!tracks.length} playLabel={`Play ${mix.name}`} />
 
       {tracks.length === 0 ? (
         <EmptyState icon="music" title="Nothing in this mix yet" />

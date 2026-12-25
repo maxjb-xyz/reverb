@@ -9,18 +9,22 @@ import type { SyncedTrackEntry } from '../lib/syncedPlaylistApi'
 import type { Track } from '../lib/types'
 
 interface AddToPlaylistMenuProps {
-  track: Track
+  /** One song… */
+  track?: Track
+  /** …or several, added in order. */
+  tracks?: Track[]
   onClose: () => void
 }
 
 const FOCUSABLE = 'button, [href], input, [tabindex]:not([tabindex="-1"])'
 
 /**
- * AddToPlaylistMenu — small popover that adds the given track to one of the
+ * AddToPlaylistMenu — small popover that adds the given songs to one of the
  * user's managed playlists, or to a freshly created one. Mirrors the
  * focus-trap / Esc / backdrop pattern of DownloadPopover.
  */
-export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
+export function AddToPlaylistMenu({ track, tracks, onClose }: AddToPlaylistMenuProps) {
+  const songs = tracks ?? (track ? [track] : [])
   const panelRef = useRef<HTMLDivElement>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -70,7 +74,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
     }
   }, [onClose])
 
-  function buildEntry(): SyncedTrackEntry {
+  function buildEntry(track: Track): SyncedTrackEntry {
     return {
       source: 'library',
       externalId: track.id,
@@ -81,6 +85,11 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
       durationMs: track.durationMs,
       coverArtId: track.coverArtId || undefined,
     }
+  }
+
+  async function addAll(playlistId: string) {
+    // One at a time: the playlist keeps the order they are added in.
+    for (const t of songs) await addSyncedTrack(playlistId, buildEntry(t))
   }
 
   function done(playlistId?: string) {
@@ -96,7 +105,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
     setBusy(true)
     setError(null)
     try {
-      await addSyncedTrack(id, buildEntry())
+      await addAll(id)
       done(id)
     } catch {
       setError('Could not add to playlist.')
@@ -111,7 +120,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
     setError(null)
     try {
       const pl = await createPlaylist(name)
-      await addSyncedTrack(pl.id, buildEntry())
+      await addAll(pl.id)
       done(pl.id)
       navigate(`/playlist/${pl.id}`)
     } catch {
@@ -125,7 +134,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
       {/* Backdrop — click closes */}
       <div
         data-testid="add-to-playlist-backdrop"
-        className="fixed inset-0 z-40"
+        className="fixed inset-0 z-[62]"
         aria-hidden="true"
         onClick={onClose}
       />
@@ -136,7 +145,7 @@ export function AddToPlaylistMenu({ track, onClose }: AddToPlaylistMenuProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Add to playlist"
-        className="animate-fade-in fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border-subtle bg-raised shadow-pop"
+        className="animate-fade-in fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[63] w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border-subtle bg-raised shadow-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-3 pb-1 pt-3">

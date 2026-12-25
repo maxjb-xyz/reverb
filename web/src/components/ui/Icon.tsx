@@ -38,6 +38,14 @@ export type IconName =
   | 'thumbs-down'
   | 'radio'
   | 'compass'
+  | 'more'
+  | 'moon'
+  | 'heart-outline'
+  | 'offline'
+  | 'play-next'
+  | 'queue-add'
+  | 'artist'
+  | 'album'
 
 /**
  * Per-icon descriptor.
@@ -261,6 +269,60 @@ const icons: Record<IconName, IconDef> = {
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="m15.5 8.5-2 5-5 2 2-5z" />
+      </>
+    ),
+  },
+  more: {
+    content: (
+      <>
+        <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
+  moon: {
+    content: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />,
+  },
+  'heart-outline': {
+    content: (
+      <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.29 1.49 4.04 3 5.5l7 7z" />
+    ),
+  },
+  // offline: kept on this device (arrow into a circle)
+  offline: {
+    content: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v8" />
+        <path d="m8.5 12.5 3.5 3.5 3.5-3.5" />
+      </>
+    ),
+  },
+  'play-next': {
+    content: (
+      <>
+        <path d="M3 6h10M3 12h6M3 18h6" />
+        <path d="M13 11.5v8l6.5-4z" />
+      </>
+    ),
+  },
+  'queue-add': {
+    content: <path d="M3 6h13M3 12h13M3 18h7M17 15v6M14 18h6" />,
+  },
+  artist: {
+    content: (
+      <>
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21a8 8 0 0 1 16 0" />
+      </>
+    ),
+  },
+  album: {
+    content: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="2.5" />
       </>
     ),
   },

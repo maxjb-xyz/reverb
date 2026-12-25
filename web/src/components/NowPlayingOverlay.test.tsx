@@ -4,12 +4,12 @@ import { NowPlayingOverlay } from './NowPlayingOverlay'
 import { useAlbumPalette } from '../lib/useAlbumPalette'
 import { usePlayer, engine } from '../lib/playerStore'
 import { useUI } from '../lib/uiStore'
+import { useTrackMenu } from '../lib/trackMenuStore'
 import type { Track } from '../lib/types'
 
 vi.mock('../lib/useAlbumPalette', () => ({ useAlbumPalette: vi.fn(() => null) }))
 const mockUseLyrics = vi.fn((): { data: unknown } => ({ data: null }))
 vi.mock('../lib/lyricsApi', () => ({ useLyrics: () => mockUseLyrics() }))
-vi.mock('./AddToPlaylistMenu', () => ({ AddToPlaylistMenu: ({ track }: { track: Track }) => <div>add-menu:{track.id}</div> }))
 
 function track(id: string): Track {
   return {
@@ -77,7 +77,7 @@ describe('NowPlayingOverlay', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Queue' }))
     const queue = screen.getByTestId('now-playing-queue')
     expect(queue).toHaveTextContent('Song 2')
-    fireEvent.click(screen.getByRole('button', { name: /Song 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play Song 2' }))
     expect(usePlayer.getState().current?.id).toBe('2')
   })
 
@@ -93,11 +93,12 @@ describe('NowPlayingOverlay', () => {
     seek.mockRestore()
   })
 
-  it('offers add-to-playlist for the current track', () => {
+  it('offers the heart and the song menu for the current track', () => {
     act(() => useUI.getState().openNowPlaying())
     render(<NowPlayingOverlay />)
-    fireEvent.click(screen.getByRole('button', { name: 'Add to playlist' }))
-    expect(screen.getByText('add-menu:1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add to Liked Songs' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    expect(useTrackMenu.getState().open?.tracks[0].id).toBe('1')
   })
 
   it('shows the Lyrics button only when the track has lyrics', () => {

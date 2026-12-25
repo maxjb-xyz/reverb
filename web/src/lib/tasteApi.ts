@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
+import { isUnreachable, keepForLater } from './outbox'
 import type { Track } from './types'
 
 export type ListenOutcome = 'completed' | 'skip_early' | 'skip_late' | 'stopped'
@@ -33,7 +34,12 @@ export async function recordListen(input: ListenInput, opts: { keepalive?: boole
     })
     return
   }
-  await api.post<null>('/listens', input)
+  try {
+    await api.post<null>('/listens', input)
+  } catch (e) {
+    if (!isUnreachable(e)) throw e
+    keepForLater('/listens', input)
+  }
 }
 
 export interface TasteFeedback {

@@ -8,7 +8,7 @@
 
 import type { AudioEngine, PlayerState } from './audioEngine'
 import { getNext, type EngineItem, type EngineNextRequest, type EngineReason, type EngineSeed, type EngineStation, type Lane } from './engineApi'
-import { getPlayContext, type PlayContext } from './playContext'
+import { getPlayContext, setPlayContext, type PlayContext } from './playContext'
 import type { Track } from './types'
 
 /** Ask for more when this many songs (or fewer) are left after the current one. */
@@ -77,6 +77,20 @@ export async function startRadio(
   active = { station: res.station, req, fetching: false, exhausted: false }
   play(tracks, 0, { kind: 'radio', id: res.station.id })
   return res.station
+}
+
+/**
+ * Carry on as a station whose first songs are already in the queue: autoplay
+ * calls this when it reaches the first song it added.
+ */
+export function continueAsRadio(station: EngineStation, req: EngineNextRequest): void {
+  active = { station, req, fetching: false, exhausted: false }
+  setPlayContext({ kind: 'radio', id: station.id })
+}
+
+/** Note why the engine picked these songs, and return the playable ones. */
+export function rememberPicks(items: EngineItem[]): Track[] {
+  return remember(items)
 }
 
 /** Stop refilling (the queue stays as it is). */

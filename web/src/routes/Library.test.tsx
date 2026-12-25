@@ -86,7 +86,7 @@ vi.mock('../lib/libraryApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/libraryApi')>()
   return {
     ...actual,
-    useAlbums: vi.fn(),
+    useAllAlbums: vi.fn(),
     useArtists: vi.fn(),
     useLibraryStatus: vi.fn(),
     coverUrl: vi.fn((id: string) => `/api/v1/cover/${id}`),
@@ -106,8 +106,8 @@ import type { SyncedPlaylist } from '../lib/types'
 
 describe('Library page', () => {
   beforeEach(async () => {
-    const { useAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
+    const { useAllAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
     vi.mocked(useArtists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Artist[], Error>)
     vi.mocked(useLibraryStatus).mockReturnValue({ data: { mode: 'built-in', state: 'ready' }, isLoading: false, error: null } as unknown as ReturnType<typeof useLibraryStatus>)
     vi.mocked(useSyncedPlaylists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as ReturnType<typeof useSyncedPlaylists>)
@@ -130,8 +130,8 @@ describe('Library page', () => {
   })
 
   it('defaults to Albums tab showing album cards', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: [makeAlbum({ id: 'al1', name: 'OK Computer', artist: 'Radiohead' })],
       isLoading: false,
       error: null,
@@ -145,13 +145,13 @@ describe('Library page', () => {
     render(wrap(<Library />))
     const group = screen.getByRole('group', { name: 'Library filter' })
     expect(Array.from(group.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
-      'Playlists', 'Albums', 'Artists',
+      'Playlists', 'Albums', 'Artists', 'Songs',
     ])
   })
 
   it('the filter box narrows albums by title or artist, and says so when nothing matches', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: [
         makeAlbum({ id: 'a', name: 'OK Computer', artist: 'Radiohead' }),
         makeAlbum({ id: 'b', name: 'Blue', artist: 'Joni Mitchell' }),
@@ -173,8 +173,8 @@ describe('Library page', () => {
   })
 
   it('albums can be sorted by title or artist; the default keeps newest first', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: [
         makeAlbum({ id: 'a', name: 'Zebra', artist: 'Beta' }),
         makeAlbum({ id: 'b', name: 'Apple', artist: 'Gamma' }),
@@ -237,8 +237,8 @@ describe('Library page', () => {
 
   it('shows a distinct error state (not the empty message) when albums fail to load', async () => {
     const refetch = vi.fn()
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: true,
@@ -287,8 +287,8 @@ describe('Library page', () => {
   })
 
   it('shows skeleton grid while albums are loading', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: undefined,
       isLoading: true,
       error: null,
@@ -329,8 +329,8 @@ describe('Library page', () => {
   })
 
   it('navigates to /album/library/:id when an album card is clicked', async () => {
-    const { useAlbums } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({
+    const { useAllAlbums } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({
       data: [makeAlbum({ id: 'al42', name: 'Kid A', artist: 'Radiohead' })],
       isLoading: false,
       error: null,
@@ -414,8 +414,8 @@ describe('Library page', () => {
 
 describe('Library starting indicator', () => {
   beforeEach(async () => {
-    const { useAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
-    vi.mocked(useAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
+    const { useAllAlbums, useArtists, useLibraryStatus } = await import('../lib/libraryApi')
+    vi.mocked(useAllAlbums).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Album[], Error>)
     vi.mocked(useArtists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as UseQueryResult<Artist[], Error>)
     vi.mocked(useLibraryStatus).mockReturnValue({ data: { mode: 'built-in', state: 'ready' }, isLoading: false, error: null } as unknown as ReturnType<typeof useLibraryStatus>)
     vi.mocked(useSyncedPlaylists).mockReturnValue({ data: [], isLoading: false, error: null } as unknown as ReturnType<typeof useSyncedPlaylists>)

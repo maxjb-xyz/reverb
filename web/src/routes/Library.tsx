@@ -1,20 +1,42 @@
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { PageHeader } from '../components/ui/PageHeader'
-import { useNavigate } from 'react-router-dom'
-import { useAlbums, useArtists, useLibraryStatus } from '../lib/libraryApi'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useAllAlbums, useArtists, useLibraryStatus, type SongSort } from '../lib/libraryApi'
+import { useLikes } from '../lib/likesStore'
+import { useOffline } from '../lib/offlineStore'
+import { SongsView } from '../components/library/SongsView'
+import { LikedCover } from '../components/ui/LikedCover'
+import { ShowMoreOnScroll } from '../components/ui/ShowMoreOnScroll'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSyncedPlaylists } from '../lib/syncedPlaylistApi'
 import { Chip, MediaCard, Skeleton, EmptyState, Button, Select, Icon } from '../components/ui'
 import { ImportPlaylistDialog } from '../components/ImportPlaylistDialog'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 
-type Filter = 'albums' | 'artists' | 'playlists'
+type Filter = 'songs' | 'albums' | 'artists' | 'playlists' | 'offline'
 
 // Same order as the library rail, so the two never disagree.
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'playlists', label: 'Playlists' },
   { key: 'albums', label: 'Albums' },
   { key: 'artists', label: 'Artists' },
+  { key: 'songs', label: 'Songs' },
 ]
+
+const SONG_SORTS: { value: SongSort; label: string }[] = [
+  { value: 'added', label: 'Recently added' },
+  { value: 'title', label: 'Title' },
+  { value: 'artist', label: 'Artist' },
+  { value: 'album', label: 'Album' },
+  { value: 'duration', label: 'Length' },
+]
+
+/** The page a list saved on this device belongs to. */
+function savedListRoute(key: string): string {
+  if (key === 'likes') return '/liked'
+  const id = encodeURIComponent(key.slice(key.indexOf(':') + 1))
+  return key.startsWith('album:') ? `/album/library/${id}` : `/playlist/${id}`
+}
 
 type AlbumSort = 'newest' | 'title' | 'artist'
 
@@ -70,15 +92,25 @@ function LibraryError({ onRetry }: { onRetry: () => void }) {
 
 export default function Library() {
   useDocumentTitle('Library')
-  const [filter, setFilter] = useState<Filter>('albums')
+  // The view lives in the address, so going back returns to it.
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') as Filter | null
+  const savedLists = Object.values(useOffline((s) => s.lists))
+  const filters = savedLists.length > 0 || view === 'offline' ? [...FILTERS, { key: 'offline' as const, label: 'On this device' }] : FILTERS
+  const filter = filters.some((f) => f.key === view) ? view! : 'albums'
+  const setFilter = (f: Filter) => setParams(f === 'albums' ? {} : { view: f }, { replace: true })
   const [importOpen, setImportOpen] = useState(false)
   const navigate = useNavigate()
+  const qc = useQueryClient()
 
-  const albums = useAlbums('newest')
+  const albums = useAllAlbums()
+  const likedCount = useLikes((s) => s.tracks?.length ?? 0)
   const artists = useArtists()
   const syncedPlaylists = useSyncedPlaylists()
   const libStatus = useLibraryStatus()
   const [query, setQuery] = useState('')
+  const [songSort, setSongSort] = useState<SongSort>('added')
+  const songQuery = useDeferredValue(query.trim())
   const [albumSort, setAlbumSort] = useState<AlbumSort>('newest')
 
   const q = query.trim().toLowerCase()
@@ -93,6 +125,7 @@ export default function Library() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `matches` only depends on q
   }, [albums.data, albumSort, q])
   const artistList = (artists.data ?? []).filter((ar) => matches(ar.name))
+  const showLiked = likedCount > 0 && matches('Liked Songs')
   const playlistList = (syncedPlaylists.data ?? []).filter((pl) => matches(pl.name))
 
   return (
@@ -139,7 +172,7 @@ export default function Library() {
       {/* View chips, then find-in-view and sort */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex gap-2 flex-wrap" role="group" aria-label="Library filter">
-          {FILTERS.map(({ key, label }) => (
+          {filters.map(({ key, label }) => (
             <Chip
               key={key}
               selected={filter === key}
@@ -154,13 +187,16 @@ export default function Library() {
             <Icon name="search" className="h-3.5 w-3.5 flex-none text-text-secondary" />
             <input
               type="search"
-              aria-label={`Filter ${filter}`}
-              placeholder={`Filter ${filter}`}
+              aria-label={`Filter ${filter === 'offline' ? 'saved music' : filter}`}
+              placeholder={`Filter ${filter === 'offline' ? 'saved music' : filter}`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="w-full min-w-0 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-secondary"
             />
           </label>
+          {filter === 'songs' && (
+            <Select label="Sort songs" value={songSort} options={SONG_SORTS} onChange={(v) => setSongSort(v as SongSort)} />
+          )}
           {filter === 'albums' && (
             <Select
               label="Sort albums"
@@ -171,6 +207,34 @@ export default function Library() {
           )}
         </div>
       </div>
+
+      {filter === 'songs' && (
+        <SongsView
+          key={`${songSort}:${songQuery}`}
+          query={songQuery}
+          sort={songSort}
+          onError={<LibraryError onRetry={() => void qc.refetchQueries({ queryKey: ['library', 'songs'] })} />}
+        />
+      )}
+
+      {filter === 'offline' && (
+        savedLists.length === 0 ? (
+          <EmptyState icon="offline" title="Nothing saved yet" hint="Use the download arrow on an album, a playlist or Liked Songs to keep it on this device." />
+        ) : (
+          <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {savedLists.filter((l) => matches(l.name)).map((l) => (
+              <MediaCard
+                key={l.key}
+                title={l.name}
+                subtitle={`${l.trackIds.length} song${l.trackIds.length !== 1 ? 's' : ''}`}
+                coverId={l.coverArtId || undefined}
+                art={l.key === 'likes' ? <LikedCover /> : undefined}
+                onClick={() => navigate(savedListRoute(l.key))}
+              />
+            ))}
+          </div>
+        )
+      )}
 
       {/* Albums grid */}
       {filter === 'albums' && (
@@ -188,8 +252,10 @@ export default function Library() {
           ) : albumList.length === 0 ? (
             <NoMatches query={query.trim()} />
           ) : (
+            <ShowMoreOnScroll items={albumList} resetKey={`albums:${albumSort}:${q}`}>
+              {(shown) => (
             <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {albumList.map((al) => (
+              {shown.map((al) => (
                 <MediaCard
                   key={al.id}
                   title={al.name}
@@ -200,6 +266,8 @@ export default function Library() {
                 />
               ))}
             </div>
+              )}
+            </ShowMoreOnScroll>
           )}
         </>
       )}
@@ -220,8 +288,10 @@ export default function Library() {
           ) : artistList.length === 0 ? (
             <NoMatches query={query.trim()} />
           ) : (
+            <ShowMoreOnScroll items={artistList} resetKey={`artists:${q}`}>
+              {(shown) => (
             <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {artistList.map((ar) => (
+              {shown.map((ar) => (
                 <MediaCard
                   key={ar.id}
                   title={ar.name}
@@ -231,6 +301,8 @@ export default function Library() {
                 />
               ))}
             </div>
+              )}
+            </ShowMoreOnScroll>
           )}
         </>
       )}
@@ -242,16 +314,24 @@ export default function Library() {
             <SkeletonGrid rounded="md" />
           ) : syncedPlaylists.isError ? (
             <LibraryError onRetry={() => void syncedPlaylists.refetch()} />
-          ) : (syncedPlaylists.data ?? []).length === 0 ? (
+          ) : (syncedPlaylists.data ?? []).length === 0 && likedCount === 0 ? (
             <EmptyState
               icon="browse"
               title="Nothing here yet"
               hint="Create a playlist or download some music to get started."
             />
-          ) : playlistList.length === 0 ? (
+          ) : playlistList.length === 0 && !showLiked ? (
             <NoMatches query={query.trim()} />
           ) : (
             <div className="rvb-stagger grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {showLiked && (
+                <MediaCard
+                  title="Liked Songs"
+                  subtitle={`${likedCount.toLocaleString()} song${likedCount !== 1 ? 's' : ''}`}
+                  art={<LikedCover />}
+                  onClick={() => navigate('/liked')}
+                />
+              )}
               {playlistList.map((pl) => (
                 <MediaCard
                   key={pl.id}

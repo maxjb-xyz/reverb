@@ -5,6 +5,9 @@ import { TopBar } from './shell/TopBar'
 import { LibraryRail } from './shell/LibraryRail'
 import { PlayerBar } from './shell/PlayerBar'
 import { NowPlayingPanel } from './shell/NowPlayingPanel'
+import { QueuePanel } from './queue/QueuePanel'
+import { TrackMenuHost } from './TrackMenuHost'
+import { OfflineBanner } from './OfflineBanner'
 import { DownloadTray } from './DownloadTray'
 import { MobileTabNav } from './MobileTabNav'
 import { MiniPlayer } from './MiniPlayer'
@@ -25,6 +28,9 @@ import { rgbToCss } from '../lib/palette'
 import { startPlayTracker } from '../lib/playTracker'
 import { startListenTracker } from '../lib/listenTracker'
 import { startRadioRefill } from '../lib/radio'
+import { startAutoplay } from '../lib/autoplay'
+import { startLoudness } from '../lib/loudness'
+import { usePlaybackPrefs } from '../lib/playbackPrefs'
 import { startDJWatcher } from '../lib/dj'
 import { startNowPlaying } from '../lib/nowPlaying'
 import { startMediaSession } from '../lib/mediaSession'
@@ -85,6 +91,12 @@ export function AppShell() {
   // Taste signals: how every started track ended (finished / skipped / stopped).
   useEffect(() => startListenTracker(engine), [])
   useEffect(() => startRadioRefill(engine), [])
+  useEffect(() => startAutoplay(engine, () => usePlaybackPrefs.getState().autoplay), [])
+  const normalize = usePlaybackPrefs((s) => s.normalize)
+  useEffect(() => {
+    engine.setNormalize(normalize)
+    if (normalize) return startLoudness(engine, () => true)
+  }, [normalize])
   useEffect(() => startDJWatcher(engine), [])
   useEffect(() => startNowPlaying(engine), [])
   // Media keys go through the player store, so on a remote they control the
@@ -125,7 +137,7 @@ export function AppShell() {
     : undefined
 
   // Whether the right column is open (a desktop column or an overlay at mid-widths)
-  const rightOpen = rightPanel === 'nowplaying' || rightPanel === 'downloads'
+  const rightOpen = rightPanel !== null
 
   useEffect(() => {
     if (!rightOpen) return
@@ -166,6 +178,7 @@ export function AppShell() {
         <main ref={mainRef} className="rvb-panel flex-1 min-h-0 overflow-auto bg-surface rounded-lg relative">
           {/* Zero-height sticky slot: pages portal their compact header bar here. */}
           <div id={STICKY_SLOT_ID} className="sticky top-0 z-30 h-0" />
+          <OfflineBanner />
           <div key={key} data-testid="page" className="rvb-page px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
             <Suspense fallback={<RouteLoading />}>
               <Outlet />
@@ -193,6 +206,7 @@ export function AppShell() {
             ].join(' ')}
           >
             {rightPanel === 'nowplaying' && <NowPlayingPanel />}
+            {rightPanel === 'queue' && <QueuePanel />}
             {rightPanel === 'downloads' && <DownloadTray />}
           </div>
           </>
@@ -210,6 +224,7 @@ export function AppShell() {
       <CinemaView />
       <LyricsView />
       <CommandPalette />
+      <TrackMenuHost />
       <Toaster />
     </div>
   )

@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Track } from '../../lib/types'
 import { formatDuration } from '../../lib/types'
 import { trackCoverUrl } from '../../lib/libraryApi'
-import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { useConnection } from '../../lib/connection'
+import { useOffline } from '../../lib/offlineStore'
+import { openTrackMenu, type TrackMenuItem } from '../../lib/trackMenuStore'
+import { LikeButton } from '../LikeButton'
 import { Cover } from './Cover'
 import { Equalizer } from './Equalizer'
 import { Icon } from './Icon'
@@ -37,14 +40,26 @@ interface TrackRowProps {
    *  row would repeat the same artwork and album name. The hover play button
    *  moves into the index cell. */
   variant?: 'default' | 'album'
+  /** Extra song-menu entries for where this row is shown. */
+  menuExtra?: TrackMenuItem[]
+  /** The song can't be played here (it left the library). */
+  unavailable?: boolean
 }
 
-export function TrackRow({ track, index, active = false, playing, onPlay, right, coverSrc, rightWidth = 'auto', artistNode, albumNode, artistTo, albumTo, caption, variant = 'default' }: TrackRowProps) {
+export function TrackRow({ track, index, active = false, playing, onPlay, right, coverSrc, rightWidth = 'auto', artistNode, albumNode, artistTo, albumTo, caption, variant = 'default', menuExtra, unavailable = false }: TrackRowProps) {
   const compact = variant === 'album'
   // coverSrc overrides (external Spotify images); otherwise use album cover directly
   // (album art reliably resolves; per-song embedded art is usually absent).
   const src = coverSrc ?? trackCoverUrl(track, 80)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const savedOffline = useOffline((s) => !!track.id && s.saved[track.id] !== undefined)
+
+  // Without a connection only saved songs play.
+  const unreachable = useConnection((s) => !s.online) && !!track.id && !savedOffline
+
+  // Songs in the library have a menu: "⋯", or right-click anywhere on the row.
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (track.id) openTrackMenu(e, { tracks: [track], extra: menuExtra, artistTo, albumTo })
+  }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -60,25 +75,26 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
   }
 
   return (
-    <>
     <div
       role="button"
       tabIndex={0}
       onDoubleClick={onPlay}
       onClick={handleTap}
       onKeyDown={handleKeyDown}
+      onContextMenu={openMenu}
       className={[
-        // Phones: index · cover · title · right · add. The album and duration
+        // Phones: index · cover · title · right · menu. The album, heart and duration
         // columns only exist from md up, and the right slot sizes to its content
         // there — a fixed desktop template would squeeze the title to nothing.
         'group w-full grid items-center gap-2.5 px-2 py-2 rounded-md text-left',
         compact
-          ? 'grid-cols-[20px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_minmax(0,1fr)_var(--row-right)_36px_44px]'
-          : 'grid-cols-[20px_40px_minmax(0,1fr)_auto_28px] md:grid-cols-[26px_40px_minmax(0,1fr)_minmax(0,1fr)_var(--row-right)_36px_44px]',
+          ? 'grid-cols-[20px_minmax(0,1fr)_auto_36px] md:grid-cols-[26px_minmax(0,1fr)_var(--row-right)_28px_44px_28px]'
+          : 'grid-cols-[20px_40px_minmax(0,1fr)_auto_36px] md:grid-cols-[26px_40px_minmax(0,1fr)_minmax(0,1fr)_var(--row-right)_28px_44px_28px]',
         'md:gap-3.5 md:px-2.5',
         'transition-colors duration-200 hover:bg-white/[.07] cursor-default',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
         active ? 'text-accent bg-accent/[.07]' : 'text-text-primary',
+        unavailable || unreachable ? 'opacity-50' : '',
       ].join(' ')}
       style={{ '--row-right': rightWidth } as React.CSSProperties}
     >
@@ -137,6 +153,9 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
           {track.title}
         </span>
         <span className="block truncate text-xs text-text-secondary mt-0.5">
+          {savedOffline && (
+            <Icon name="offline" aria-label="Saved on this device" className="mr-1 inline-block align-[-2px] text-[13px] text-accent" />
+          )}
           {artistNode ?? ((artistTo ?? (track.artistId ? `/artist/library/${track.artistId}` : null)) ? (
             <Link
               to={artistTo ?? `/artist/library/${track.artistId}`}
@@ -181,25 +200,10 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
         {right}
       </span>
 
-      {/* Add-to-playlist button — only for owned tracks (truthy track.id) */}
-      <span className="flex items-center justify-center">
+      {/* Heart — songs in the library only. A liked song keeps it in view. */}
+      <span className="hidden items-center justify-center md:flex">
         {track.id ? (
-          <button
-            type="button"
-            aria-label="Add to playlist"
-            onClick={(e) => { e.stopPropagation(); setMenuOpen(true) }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            className={[
-              'inline-grid place-items-center w-7 h-7 rounded-md',
-              'text-text-muted hover:text-text-primary',
-              // Touch has no hover, so the button stays visible below md.
-              'md:opacity-0 md:group-hover:opacity-100',
-              'transition-opacity duration-150',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:opacity-100',
-            ].join(' ')}
-          >
-            <Icon name="plus" className="w-3.5 h-3.5" />
-          </button>
+          <LikeButton track={track} className="aria-[pressed=false]:opacity-0 aria-[pressed=false]:group-hover:opacity-100" />
         ) : null}
       </span>
 
@@ -207,8 +211,29 @@ export function TrackRow({ track, index, active = false, playing, onPlay, right,
       <span className="hidden text-sm text-text-muted text-right tabular-nums md:block">
         {formatDuration(track.durationMs)}
       </span>
+
+      {/* Song menu */}
+      <span className="flex items-center justify-center">
+        {track.id ? (
+          <button
+            type="button"
+            aria-label={`More options for ${track.title}`}
+            aria-haspopup="menu"
+            onClick={openMenu}
+            onDoubleClick={(e) => e.stopPropagation()}
+            className={[
+              'inline-grid h-9 w-9 place-items-center rounded-full text-lg md:h-7 md:w-7',
+              'text-text-secondary hover:text-text-primary',
+              // Touch has no hover, so the button stays visible below md.
+              'md:opacity-0 md:group-hover:opacity-100',
+              'transition-opacity duration-150',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:opacity-100',
+            ].join(' ')}
+          >
+            <Icon name="more" />
+          </button>
+        ) : null}
+      </span>
     </div>
-    {menuOpen && <AddToPlaylistMenu track={track} onClose={() => setMenuOpen(false)} />}
-    </>
   )
 }

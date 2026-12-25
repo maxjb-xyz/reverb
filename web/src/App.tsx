@@ -12,6 +12,10 @@ import Setup from './routes/Setup'
 import Signup from './routes/Signup'
 import { engine } from './lib/playerStore'
 import { startPlayerPersistence } from './lib/playerPersistence'
+import { startOffline } from './lib/offlineStore'
+import { startOutbox } from './lib/outbox'
+import { startLikes } from './lib/likesStore'
+import { startOfflineSync } from './lib/offlineSync'
 import { Button } from './components/ui/Button'
 import { Logo } from './components/ui/Logo'
 
@@ -48,6 +52,7 @@ const Account = lazy(() => import('./routes/Account'))
 const Stats = lazy(() => import('./routes/Stats'))
 const ExternalPlaylist = lazy(() => import('./routes/ExternalPlaylist'))
 const Collection = lazy(() => import('./routes/Collection'))
+const Liked = lazy(() => import('./routes/Liked'))
 
 /** Redirect bare `/album/:id` or `/artist/:id` URLs to the source-qualified form
  *  `/album/library/:id` / `/artist/library/:id`. These old URLs may exist in
@@ -106,7 +111,9 @@ function Routed() {
   const userId = me?.id
   useEffect(() => {
     if (!userId) return
-    return startPlayerPersistence(engine, userId)
+    // Saved music first: the restored queue should find the copies on this device.
+    const stops = [startOffline(userId), startOutbox(userId), startPlayerPersistence(engine, userId), startLikes(), startOfflineSync()]
+    return () => stops.forEach((stop) => stop())
   }, [userId])
 
   if (s.loading) return <BootScreen />
@@ -139,6 +146,7 @@ function Routed() {
         <Route path="/" element={<Home />} />
         <Route path="/search" element={<Search />} />
         <Route path="/library" element={<Library />} />
+        <Route path="/liked" element={<Liked />} />
         <Route path="/discographies" element={<Collection />} />
         <Route path="/collection" element={<Navigate to="/discographies" replace />} />
         <Route path="/album/:source/:id" element={<Album />} />

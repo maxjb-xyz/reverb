@@ -13,6 +13,7 @@ import {
   reorderSyncedTracks,
 } from '../lib/syncedPlaylistApi'
 import type { TrackOrderEntry } from '../lib/syncedPlaylistApi'
+import { OfflineButton } from '../components/OfflineButton'
 import { TrackRow } from '../components/ui/TrackRow'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { Button, IconButton, Cover, Skeleton, EmptyState, Badge, Toggle, Select, Icon, ConfirmDialog } from '../components/ui'
@@ -89,6 +90,9 @@ export default function SyncedPlaylist() {
   const qc = useQueryClient()
   const { data: detail, isLoading, isError } = useSyncedPlaylist(id)
   const playTrackList = usePlayer((s) => s.playTrackList)
+  const playAll = usePlayer((s) => s.playAll)
+  const shuffleAll = usePlayer((s) => s.shuffleAll)
+  const addToQueue = usePlayer((s) => s.addToQueue)
   const currentTrack = usePlayer((s) => s.current)
   const isPlaying = usePlayer((s) => s.playing)
   // "Download all missing" is a direct download — gated on auto_approve. There is
@@ -458,12 +462,19 @@ export default function SyncedPlaylist() {
                 variant="primary"
                 size="md"
                 disabled={ownedTracks.length === 0}
-                onClick={() => ownedTracks.length && playTrackList(ownedTracks, 0)}
+                onClick={() => playAll(ownedTracks)}
                 aria-label={`Play ${detail.name}`}
               >
                 <Icon name="play" className="w-5 h-5 mr-1" />
                 Play
               </Button>
+              <IconButton
+                name="shuffle"
+                label={`Shuffle ${detail.name}`}
+                onClick={() => shuffleAll(ownedTracks)}
+                disabled={ownedTracks.length === 0}
+              />
+              <OfflineButton listKey={`playlist:${detail.id}`} name={detail.name} tracks={ownedTracks} />
               {canAutoApprove && missingCount > 0 && (
                 <Button
                   variant="secondary"
@@ -488,7 +499,7 @@ export default function SyncedPlaylist() {
               {/* "…" overflow menu — rendered via portal to escape scroll-container clip */}
               <div ref={menuTriggerRef} className="inline-flex">
                 <IconButton
-                  name="down"
+                  name="more"
                   label="More options"
                   onClick={() => setMenuOpen((o) => !o)}
                   aria-label="More options"
@@ -547,6 +558,15 @@ export default function SyncedPlaylist() {
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={ownedTracks.length === 0}
+                    onClick={() => { setMenuOpen(false); addToQueue(ownedTracks) }}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-text-primary hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40"
+                  >
+                    Add to queue
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => void handleDelete()}
                     className="flex w-full items-center gap-3 rounded-b-xl px-4 py-2.5 text-sm text-text-primary hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
@@ -558,7 +578,7 @@ export default function SyncedPlaylist() {
           </div>
         </header>
       </PageHero>
-      <StickyHeroBar visible={heroGone} title={detail.name} rgb={palette?.rgb} onPlay={() => ownedTracks.length && playTrackList(ownedTracks, 0)} playDisabled={ownedTracks.length === 0} playLabel={`Play ${detail.name}`} />
+      <StickyHeroBar visible={heroGone} title={detail.name} rgb={palette?.rgb} onPlay={() => playAll(ownedTracks)} playDisabled={ownedTracks.length === 0} playLabel={`Play ${detail.name}`} />
 
       {/* Track list */}
       <div className="rvb-stagger space-y-0.5">

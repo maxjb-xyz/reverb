@@ -4,14 +4,14 @@ import type { PlayerStore } from './playerStore'
 export interface CommandContext {
   navigate(to: string): void
   player: Pick<PlayerStore, 'toggle' | 'next' | 'prev' | 'toggleShuffle' | 'cycleRepeat'>
-  ui: { togglePanel(p: 'downloads' | 'nowplaying'): void; openCinema(): void }
+  ui: { togglePanel(p: 'downloads' | 'nowplaying' | 'queue'): void; openCinema(): void }
 }
 export interface Command { id: string; title: string; hint?: string; icon: IconName; keywords: string[]; run(ctx: CommandContext): void }
 
 export function baseCommands(isManager: boolean): Command[] {
   const nav = (id: string, title: string, to: string, icon: IconName): Command => ({ id, title, icon, keywords: ['navigate'], run: (ctx) => ctx.navigate(to) })
   const commands: Command[] = [
-    nav('nav-home', 'Go to Home', '/', 'home'), nav('nav-search', 'Search', '/search', 'search'), nav('nav-library', 'Library', '/library', 'browse'), nav('nav-collection', 'Discographies', '/discographies', 'browse'),
+    nav('nav-home', 'Go to Home', '/', 'home'), nav('nav-search', 'Search', '/search', 'search'), nav('nav-library', 'Library', '/library', 'browse'), nav('nav-liked', 'Liked Songs', '/liked', 'heart'), nav('nav-collection', 'Discographies', '/discographies', 'browse'),
     { id: 'panel-downloads', title: 'Downloads', icon: 'dl', keywords: ['download', 'panel'], run: (ctx) => ctx.ui.togglePanel('downloads') },
     nav('nav-requests', 'Requests', '/requests', 'bell'), nav('nav-stats', 'Stats', '/stats', 'chart'), nav('nav-settings', 'Settings', '/settings', 'full'),
     { id: 'player-toggle', title: 'Play / Pause', icon: 'play', hint: 'Space', keywords: ['pause', 'resume'], run: (ctx) => ctx.player.toggle() },
@@ -19,9 +19,10 @@ export function baseCommands(isManager: boolean): Command[] {
     { id: 'player-prev', title: 'Previous track', icon: 'prev', keywords: ['back'], run: (ctx) => ctx.player.prev() },
     { id: 'player-shuffle', title: 'Toggle shuffle', icon: 'shuffle', keywords: ['random'], run: (ctx) => ctx.player.toggleShuffle() },
     { id: 'player-repeat', title: 'Cycle repeat', icon: 'repeat', keywords: ['loop'], run: (ctx) => ctx.player.cycleRepeat() },
+    { id: 'panel-queue', title: 'Queue', icon: 'queue', hint: 'Q', keywords: ['next', 'panel'], run: (ctx) => ctx.ui.togglePanel('queue') },
     { id: 'player-cinema', title: 'Full screen', icon: 'expand', keywords: ['cinema'], run: (ctx) => ctx.ui.openCinema() },
   ]
-  if (isManager) commands.splice(7, 0, nav('nav-admin', 'Admin settings', '/settings/providers', 'browse'))
+  if (isManager) commands.splice(8, 0, nav('nav-admin', 'Admin settings', '/settings/providers', 'browse'))
   return commands
 }
 export function matchCommands(query: string, commands: Command[]): Command[] {

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TrackRow } from './TrackRow'
+import { useTrackMenu } from '../../lib/trackMenuStore'
 import type { Track } from '../../lib/types'
 
 vi.mock('../../lib/libraryApi', () => ({
@@ -303,22 +304,28 @@ describe('TrackRow', () => {
   })
 })
 
-describe('Add-to-playlist button', () => {
-  it('shows an "Add to playlist" button on a row with a truthy track.id', () => {
-    renderRow({ onPlay: vi.fn() })
-    expect(screen.getByRole('button', { name: /add to playlist/i })).toBeInTheDocument()
-  })
+describe('Heart and song menu', () => {
+  const more = { name: 'More options for Karma Police' }
+  beforeEach(() => useTrackMenu.setState({ open: null }))
 
-  it('does NOT show an "Add to playlist" button when track.id is empty', () => {
+  it('shows both on a song in the library, neither on one that is not', () => {
+    const { unmount } = renderRow({ onPlay: vi.fn() })
+    expect(screen.getByRole('button', { name: 'Add to Liked Songs' })).toBeInTheDocument()
+    expect(screen.getByRole('button', more)).toBeInTheDocument()
+    unmount()
     renderRow({ onPlay: vi.fn(), track: { ...track, id: '' } })
-    expect(screen.queryByRole('button', { name: /add to playlist/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add to Liked Songs' })).toBeNull()
+    expect(screen.queryByRole('button', more)).toBeNull()
   })
 
-  it('clicking "Add to playlist" opens AddToPlaylistMenu and does NOT call onPlay', () => {
+  it('opens the menu from the button and by right-click, without playing', () => {
     const onPlay = vi.fn()
     renderRow({ onPlay })
-    fireEvent.click(screen.getByRole('button', { name: /add to playlist/i }))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', more))
+    expect(useTrackMenu.getState().open?.tracks).toEqual([track])
+    act(() => useTrackMenu.getState().close())
+    fireEvent.contextMenu(screen.getByText('Karma Police'), { clientX: 12, clientY: 34 })
+    expect(useTrackMenu.getState().open).toMatchObject({ x: 12, y: 34 })
     expect(onPlay).not.toHaveBeenCalled()
   })
 
@@ -328,7 +335,7 @@ describe('Add-to-playlist button', () => {
       const row = screen.getByText('Karma Police').closest('[role="button"]') as HTMLElement
       expect(row.style.gridTemplateColumns).toBe('')
       expect(row.style.getPropertyValue('--row-right')).toBe('120px')
-      expect(row.className).toContain('grid-cols-[20px_40px_minmax(0,1fr)_auto_28px]')
+      expect(row.className).toContain('grid-cols-[20px_40px_minmax(0,1fr)_auto_36px]')
       expect(row.className).toContain('md:grid-cols-')
     })
 

@@ -15,13 +15,14 @@ vi.mock('../lib/useAlbumPalette', () => ({ useAlbumPalette: vi.fn(() => null) })
 
 // ── Player mock ────────────────────────────────────────────────────────────────
 const mockPlayTrackList = vi.fn()
-const mockToggleShuffle = vi.fn()
+const mockPlayAll = vi.fn()
+const mockShuffleAll = vi.fn()
 
 // Mutable box so individual tests can override `current` to simulate playback.
-const mockPlayerState: { playTrackList: typeof mockPlayTrackList; toggleShuffle: typeof mockToggleShuffle; shuffle: boolean; current: null | { id: string } } = {
+const mockPlayerState: { playTrackList: typeof mockPlayTrackList; playAll: typeof mockPlayAll; shuffleAll: typeof mockShuffleAll; current: null | { id: string } } = {
   playTrackList: mockPlayTrackList,
-  toggleShuffle: mockToggleShuffle,
-  shuffle: false,
+  playAll: mockPlayAll,
+  shuffleAll: mockShuffleAll,
   current: null,
 }
 
@@ -225,15 +226,14 @@ describe('Album page', () => {
     expect(artistLinks.some((l) => l.getAttribute('href') === '/artist/library/ar1')).toBe(true)
   })
 
-  it('Play button calls playTrackList with the 2 owned tracks only', async () => {
+  it('Play and Shuffle take the 2 owned tracks only', async () => {
     await renderLoaded()
     // The header Play button is the first button matching /play kid a/i; the
     // TrackRow hover-play button for the "Kid A" track also matches — use [0].
     fireEvent.click(screen.getAllByRole('button', { name: /play kid a/i })[0])
-    expect(mockPlayTrackList).toHaveBeenCalledWith(
-      [ownedTrack1, ownedTrack2],
-      0,
-    )
+    expect(mockPlayAll).toHaveBeenCalledWith([ownedTrack1, ownedTrack2])
+    fireEvent.click(screen.getByRole('button', { name: /shuffle kid a/i }))
+    expect(mockShuffleAll).toHaveBeenCalledWith([ownedTrack1, ownedTrack2])
   })
 
   it('"Download missing · 1" button calls postBatchDownload with the missing externalRef', async () => {
@@ -403,7 +403,7 @@ describe('Album page', () => {
     })
   })
 
-  it('playTrackList receives track with artistExternalId when source row has it', async () => {
+  it('playAll receives track with artistExternalId when source row has it', async () => {
     const { useAlbumDetail } = await import('../lib/coverageApi')
     const albumWithExternalId: AlbumDetail = {
       ...partialAlbum,
@@ -428,8 +428,8 @@ describe('Album page', () => {
     wrapper(<Album />)
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Kid A' })).toBeInTheDocument())
     fireEvent.click(screen.getAllByRole('button', { name: /play kid a/i })[0])
-    expect(mockPlayTrackList).toHaveBeenCalledOnce()
-    const [tracks] = mockPlayTrackList.mock.calls[0] as [import('../lib/types').Track[], number]
+    expect(mockPlayAll).toHaveBeenCalledOnce()
+    const [tracks] = mockPlayAll.mock.calls[0] as [import('../lib/types').Track[], number]
     expect(tracks[0]).toMatchObject({ artistExternalId: 'sp-artist-77' })
   })
 

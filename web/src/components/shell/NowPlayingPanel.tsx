@@ -5,13 +5,12 @@
  * Sections:
  *   1. Header  — album/context name + close button
  *   2. Cover   — large square cover art
- *   3. Meta    — title / artist + add-to-playlist
- *   4. "Next in queue" card — up-next tracks; click → jumpTo
+ *   3. Meta    — title / artist + like and song menu
+ *   4. "Next in queue" card — the next few songs; "Open queue" for all
  *   5. Lyrics teaser card — 3-line window around the active line; click opens
  *      the fullscreen lyrics view
  *   6. "About the artist" card — cover, name, "In your library · N albums"
  */
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePlayer } from '../../lib/playerStore'
 import { useUI } from '../../lib/uiStore'
@@ -19,7 +18,8 @@ import { coverUrl, trackCoverUrl, useArtist } from '../../lib/libraryApi'
 import { useArtistProfile } from '../../lib/coverageApi'
 import { Cover } from '../ui/Cover'
 import { IconButton } from '../ui/IconButton'
-import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { LikeButton } from '../LikeButton'
+import { openTrackMenu } from '../../lib/trackMenuStore'
 import { LyricsCard } from '../lyrics/LyricsCard'
 
 // ---------------------------------------------------------------------------
@@ -81,6 +81,7 @@ function ArtistCard({ artistId, artistExternalId }: { artistId?: string; artistE
 export function NowPlayingPanel() {
   const rightPanel = useUI((s) => s.rightPanel)
   const closePanel = useUI((s) => s.closePanel)
+  const openPanel = useUI((s) => s.openPanel)
 
   const current = usePlayer((s) => s.current)
   const queue = usePlayer((s) => s.queue)
@@ -88,7 +89,6 @@ export function NowPlayingPanel() {
   const jumpTo = usePlayer((s) => s.jumpTo)
 
   const navigate = useNavigate()
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
 
   if (rightPanel !== 'nowplaying') return null
 
@@ -170,20 +170,9 @@ export function NowPlayingPanel() {
             )}
           </div>
           {current && (
-            <div className="relative flex-none">
-              <IconButton
-                name="plus"
-                label="Add to playlist"
-                size="sm"
-                active={addMenuOpen}
-                onClick={() => setAddMenuOpen((o) => !o)}
-              />
-              {addMenuOpen && (
-                <AddToPlaylistMenu
-                  track={current}
-                  onClose={() => setAddMenuOpen(false)}
-                />
-              )}
+            <div className="flex flex-none items-center gap-1">
+              <LikeButton track={current} />
+              <IconButton name="more" label="More options" size="sm" onClick={(e) => openTrackMenu(e, { tracks: [current], artistTo: artistRoute ?? undefined })} />
             </div>
           )}
         </div>
@@ -192,6 +181,13 @@ export function NowPlayingPanel() {
         <div className="mt-3.5 overflow-hidden rounded-lg bg-raised">
           <div className="flex items-center justify-between px-4 py-3.5">
             <span className="text-sm font-bold text-text-primary">Next in queue</span>
+            <button
+              type="button"
+              onClick={() => openPanel('queue')}
+              className="rounded text-xs font-semibold text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Open queue
+            </button>
           </div>
           <ul>
             {upNext.length === 0 && (

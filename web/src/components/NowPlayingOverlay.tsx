@@ -3,9 +3,12 @@ import { usePlayer } from '../lib/playerStore'
 import { useLyrics } from '../lib/lyricsApi'
 import { useActiveLyricLine } from '../lib/useActiveLyricLine'
 import { LyricsLines } from './lyrics/LyricsLines'
-import { AddToPlaylistMenu } from './AddToPlaylistMenu'
+import { LikeButton } from './LikeButton'
+import { QueueList } from './queue/QueueList'
+import { SleepTimerMenu } from './SleepTimerMenu'
+import { openTrackMenu } from '../lib/trackMenuStore'
+import { useSeekDrag } from '../lib/useSeekDrag'
 import { NotForMeMenu } from './NotForMeMenu'
-import { RadioButton } from './radio/RadioButton'
 import { reasonFor } from '../lib/radio'
 import { reasonText } from '../lib/engineApi'
 import { useUI } from '../lib/uiStore'
@@ -37,15 +40,13 @@ export function NowPlayingOverlay() {
   const repeat = usePlayer((s) => s.repeat)
   const toggleShuffle = usePlayer((s) => s.toggleShuffle)
   const cycleRepeat = usePlayer((s) => s.cycleRepeat)
-  const queue = usePlayer((s) => s.queue)
-  const index = usePlayer((s) => s.index)
-  const jumpTo = usePlayer((s) => s.jumpTo)
+  const reconnecting = usePlayer((s) => s.reconnecting)
+  const { previewMs, handlers } = useSeekDrag(durationMs, seekMs)
   const palette = useAlbumPalette(current ? trackCoverUrl(current, 80) : undefined)
   const { data: lyrics } = useLyrics(open ? current : null)
   const activeLine = useActiveLyricLine(lyrics?.synced ? lyrics.lines : undefined)
   // What the middle of the sheet shows: the artwork, the queue, or lyrics.
   const [view, setView] = useState<'cover' | 'queue' | 'lyrics'>('cover')
-  const [addOpen, setAddOpen] = useState(false)
 
   const trackId = current?.id
   useEffect(() => {
@@ -55,15 +56,6 @@ export function NowPlayingOverlay() {
   }, [trackId])
 
   if (!open) return null
-
-  const upNext = queue.slice(index + 1)
-
-  function onSeek(e: React.MouseEvent<HTMLDivElement>) {
-    if (durationMs <= 0) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0) return
-    seekMs(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * durationMs)
-  }
 
   const iconBtn = (active = false) =>
     [
@@ -81,12 +73,13 @@ export function NowPlayingOverlay() {
       }
     : undefined
 
-  const pct = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0
+  const shownMs = previewMs ?? currentTimeMs
+  const pct = durationMs > 0 ? (shownMs / durationMs) * 100 : 0
 
   return (
     <div
       data-testid="now-playing-overlay"
-      className="fixed inset-0 z-40 flex flex-col bg-canvas p-6 md:hidden"
+      className="fixed inset-0 z-40 flex flex-col bg-canvas p-6 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-[calc(env(safe-area-inset-top)+24px)] md:hidden"
       style={ambient}
     >
       {/* Header row — close + label */}
@@ -106,7 +99,21 @@ export function NowPlayingOverlay() {
         <span className="text-xs font-semibold uppercase tracking-widest text-text-muted">
           Now Playing
         </span>
-        <div className="h-11 w-11" aria-hidden="true" />
+        {current ? (
+          <button
+            type="button"
+            aria-label="More options"
+            onClick={(e) => openTrackMenu(e, {
+              tracks: [current],
+              artistTo: current.artistExternalId ? `/artist/spotify/${current.artistExternalId}` : undefined,
+            })}
+            className={iconBtn()}
+          >
+            <Icon name="more" className="h-5 w-5" />
+          </button>
+        ) : (
+          <div className="h-11 w-11" aria-hidden="true" />
+        )}
       </div>
 
       {/* Middle: artwork, queue or lyrics */}
@@ -124,28 +131,7 @@ export function NowPlayingOverlay() {
         </div>
       ) : view === 'queue' ? (
         <div className="min-h-0 flex-1 overflow-y-auto py-4" data-testid="now-playing-queue">
-          <h2 className="mb-2 text-base font-bold text-text-primary">Up next</h2>
-          {upNext.length === 0 ? (
-            <p className="text-sm text-text-secondary">Nothing queued after this track.</p>
-          ) : (
-            <ul className="space-y-1">
-              {upNext.map((t, offset) => (
-                <li key={`${t.id}-${offset}`}>
-                  <button
-                    type="button"
-                    onClick={() => jumpTo(index + 1 + offset)}
-                    className="flex w-full items-center gap-3 rounded p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <Cover src={trackCoverUrl(t, 80) || undefined} alt={t.title} size={40} rounded="md" />
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold text-text-primary">{t.title}</span>
-                      <span className="block truncate text-xs text-text-secondary">{t.artist}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <QueueList />
         </div>
       ) : (
         <div className="min-h-0 flex-1 py-4" data-testid="now-playing-lyrics">
@@ -159,7 +145,7 @@ export function NowPlayingOverlay() {
         </div>
       )}
 
-      {/* Title + add to playlist */}
+      {/* Title + like */}
       <div className="mx-auto mb-4 flex w-full max-w-xs items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="truncate text-xl font-bold text-text-primary">
@@ -169,17 +155,10 @@ export function NowPlayingOverlay() {
           {why && <div className="mt-1 truncate text-xs text-text-muted" data-testid="radio-reason">{reasonText(why)}</div>}
         </div>
         {current && <NotForMeMenu track={current} size="md" />}
-        {current && (
-          <RadioButton look="icon" label="Song radio" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
-        )}
-        {current && (
-          <button type="button" aria-label="Add to playlist" onClick={() => setAddOpen(true)} className={iconBtn()}>
-            <Icon name="plus" className="h-5 w-5" />
-          </button>
-        )}
+        {current && <LikeButton track={current} size="md" />}
       </div>
 
-      {/* Seek bar — tap anywhere on it to jump */}
+      {/* Seek bar — tap to jump, or drag */}
       <div className="mx-auto mb-2 w-full max-w-xs">
         <div
           role="slider"
@@ -188,15 +167,20 @@ export function NowPlayingOverlay() {
           aria-valuemax={durationMs}
           aria-valuenow={currentTimeMs}
           tabIndex={0}
-          onClick={onSeek}
-          className="flex h-6 w-full cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          {...handlers}
+          className="flex h-8 w-full cursor-pointer touch-none select-none items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          <div className="h-1 w-full rounded-full bg-border-subtle">
+          <div className={['relative h-1 w-full rounded-full bg-border-subtle', reconnecting ? 'animate-pulse' : ''].join(' ')}>
             <div className="h-full rounded-full bg-text-primary" style={{ width: `${pct}%` }} />
+            <div
+              className={['absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-text-primary transition-[width,height]', previewMs === null ? 'h-3 w-3' : 'h-4 w-4'].join(' ')}
+              style={{ left: `${pct}%` }}
+            />
           </div>
         </div>
         <div className="flex items-center justify-between text-xs tabular-nums text-text-muted">
-          <span>{formatDuration(currentTimeMs)}</span>
+          <span>{formatDuration(shownMs)}</span>
+          {reconnecting && <span role="status">Reconnecting…</span>}
           <span>{formatDuration(durationMs)}</span>
         </div>
       </div>
@@ -282,6 +266,7 @@ export function NowPlayingOverlay() {
         ) : (
           <div className="h-11 w-11" aria-hidden="true" />
         )}
+        {current && <SleepTimerMenu size="md" />}
         <button
           type="button"
           aria-label="Queue"
@@ -292,8 +277,6 @@ export function NowPlayingOverlay() {
           <Icon name="queue" className="h-5 w-5" />
         </button>
       </div>
-
-      {addOpen && current && <AddToPlaylistMenu track={current} onClose={() => setAddOpen(false)} />}
     </div>
   )
 }

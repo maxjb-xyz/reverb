@@ -3,14 +3,15 @@
  * Hidden below md; mobile uses MiniPlayer instead.
  *
  * Layout: 3-column grid (30 / 40 / 30) mirroring the mockup .player rule.
- *   Left   — Cover + title/artist + add-to-playlist
+ *   Left   — Cover (opens the now-playing panel) + title/artist + like, not for me, menu
  *   Center — transport controls (shuffle/prev/play/next/repeat) + scrubber
  *   Right  — lyrics / queue / device / volume / mini / full icon buttons
  *
  * Wiring: usePlayer (playerStore) + useUI (uiStore). Keyboard shortcuts preserved
- * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}).
+ * from the original PlayerBar (Space, Arrow{Left,Right}, Shift+Arrow{Left,Right}),
+ * plus L (like), Q (queue) and M (mute).
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePlayer } from '../../lib/playerStore'
 import { useUI } from '../../lib/uiStore'
@@ -24,9 +25,12 @@ import { DJControl } from '../dj/DJControl'
 import { DevicePicker } from '../DevicePicker'
 import { Icon } from '../ui/Icon'
 import { Waveform } from '../ui/Waveform'
-import { AddToPlaylistMenu } from '../AddToPlaylistMenu'
+import { LikeButton } from '../LikeButton'
+import { SleepTimerMenu } from '../SleepTimerMenu'
 import { NotForMeMenu } from '../NotForMeMenu'
-import { RadioButton } from '../radio/RadioButton'
+import { openTrackMenu } from '../../lib/trackMenuStore'
+import { toggleLike } from '../../lib/likesStore'
+import { useSeekDrag } from '../../lib/useSeekDrag'
 import { ProgressRing } from '../ui/ProgressRing'
 import { usePendingPlay } from '../../lib/pendingPlayStore'
 import { usePeaks } from '../../lib/peaksApi'
@@ -44,15 +48,11 @@ function SeekBar() {
   const seekMs = usePlayer((s) => s.seekMs)
   const peaks = usePeaks(trackId).data
 
-  const pct = durationMs > 0 ? (currentTimeMs / durationMs) * 100 : 0
+  const reconnecting = usePlayer((s) => s.reconnecting)
+  const { previewMs, handlers } = useSeekDrag(durationMs, seekMs)
+  const shownMs = previewMs ?? currentTimeMs
+  const pct = durationMs > 0 ? (shownMs / durationMs) * 100 : 0
   const bufPct = durationMs > 0 ? (bufferedMs / durationMs) * 100 : 0
-
-  function onClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (durationMs <= 0) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    const ratio = (e.clientX - rect.left) / rect.width
-    seekMs(Math.max(0, Math.min(1, ratio)) * durationMs)
-  }
 
   // Keyboard operability for the slider role — mirrors the global Arrow-seek
   // shortcuts (±5s) and adds Home/End to jump to the ends of the track.
@@ -82,7 +82,7 @@ function SeekBar() {
 
   return (
     <div className="flex w-full max-w-[560px] items-center gap-2.5 text-xs text-text-muted">
-      <span className="w-9 text-right tabular-nums">{formatDuration(currentTimeMs)}</span>
+      <span className="w-9 text-right tabular-nums">{formatDuration(shownMs)}</span>
 
       {/* Track rail */}
       <div
@@ -92,10 +92,12 @@ function SeekBar() {
         aria-valuemax={durationMs}
         aria-valuenow={currentTimeMs}
         tabIndex={0}
-        onClick={onClick}
+        {...handlers}
         onKeyDown={onKeyDown}
-        className={['group relative h-1 flex-1 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', peaks?.length ? '' : 'bg-border-subtle'].join(' ')}
+        // Taller than the line it draws, so it is easy to grab.
+        className="group flex h-4 flex-1 cursor-pointer touch-none select-none items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
+        <div className={['relative h-1 w-full rounded-full', peaks?.length ? '' : 'bg-border-subtle', reconnecting ? 'animate-pulse' : ''].join(' ')}>
         {peaks?.length ? (
           <Waveform peaks={peaks} pct={pct} />
         ) : <>
@@ -103,6 +105,7 @@ function SeekBar() {
           <div className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-text-primary group-hover:bg-accent" style={{ width: `${pct}%` }} />
           <div className="pointer-events-none absolute top-1/2 hidden h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-text-primary group-hover:block" style={{ left: `${pct}%` }} />
         </>}
+        </div>
       </div>
 
       <span className="w-9 tabular-nums">{formatDuration(durationMs)}</span>
@@ -139,7 +142,6 @@ export function PlayerBar() {
   const hasLyrics = lyricsData != null
 
   const navigate = useNavigate()
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
   const previousVolume = useRef(volume || 1)
 
   useEffect(() => {
@@ -154,6 +156,9 @@ export function PlayerBar() {
       setVolume(previousVolume.current || 1)
     }
   }
+
+  const muteRef = useRef(toggleMute)
+  useEffect(() => { muteRef.current = toggleMute })
 
   const palette = useAlbumPalette(current ? trackCoverUrl(current, 80) : undefined)
 
@@ -179,11 +184,19 @@ export function PlayerBar() {
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
         seekMs(Math.max(0, currentTimeMs - 5000))
+      } else if (e.ctrlKey || e.metaKey || e.altKey) {
+        return // browser shortcuts such as Ctrl+L
+      } else if (e.key.toLowerCase() === 'l') {
+        void toggleLike(current)
+      } else if (e.key.toLowerCase() === 'q') {
+        togglePanel('queue')
+      } else if (e.key.toLowerCase() === 'm') {
+        muteRef.current()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [current, toggle, next, prev, seekMs, currentTimeMs])
+  }, [current, toggle, next, prev, seekMs, currentTimeMs, togglePanel])
 
   const coverSrc = current ? trackCoverUrl(current, 80) || undefined : undefined
 
@@ -203,13 +216,23 @@ export function PlayerBar() {
 
       {/* ── LEFT: cover + meta (hugs left; add-to-playlist control lands here) ─ */}
       <div className="relative z-10 flex items-center gap-3.5 pl-2">
-        <Cover
-          src={coverSrc ?? (pending?.coverArtId ? coverUrl(pending.coverArtId, 80) : undefined)}
-          alt={current?.title ?? pending?.title ?? 'Nothing playing'}
-          size={56}
-          rounded="md"
-          className="shadow-cover flex-none"
-        />
+        <button
+          type="button"
+          aria-label="Now playing view"
+          title="Now playing view"
+          aria-pressed={rightPanel === 'nowplaying'}
+          disabled={!current}
+          onClick={() => togglePanel('nowplaying')}
+          className="flex-none rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Cover
+            src={coverSrc ?? (pending?.coverArtId ? coverUrl(pending.coverArtId, 80) : undefined)}
+            alt={current?.title ?? pending?.title ?? 'Nothing playing'}
+            size={56}
+            rounded="md"
+            className="shadow-cover"
+          />
+        </button>
         <div className="min-w-0">
           <div className={['truncate text-sm font-semibold', 'text-text-primary', !current && pending ? 'opacity-70' : ''].filter(Boolean).join(' ')}>
             {current ? current.title : pending?.title ?? 'Nothing playing'}
@@ -237,25 +260,19 @@ export function PlayerBar() {
         {!current && pending && (pending.failed ? <IconButton name="x" label="Dismiss" size="sm" onClick={() => clearPending(pending.jobId)} /> : <ProgressRing size={20} value={pending.progress} indeterminate={pending.progress < 0} />)}
 
         {current && (
-          <div className="relative flex-none">
+          <div className="flex flex-none items-center gap-1">
+            <LikeButton track={current} />
+            <NotForMeMenu track={current} className="flex-none" />
             <IconButton
-              name="plus"
-              label="Add to playlist"
+              name="more"
+              label="More options"
               size="sm"
-              active={addMenuOpen}
-              onClick={() => setAddMenuOpen((o) => !o)}
+              onClick={(e) => openTrackMenu(e, {
+                tracks: [current],
+                artistTo: current.artistExternalId ? `/artist/spotify/${current.artistExternalId}` : undefined,
+              })}
             />
-            {addMenuOpen && (
-              <AddToPlaylistMenu
-                track={current}
-                onClose={() => setAddMenuOpen(false)}
-              />
-            )}
           </div>
-        )}
-        {current && <NotForMeMenu track={current} className="flex-none" />}
-        {current && (
-          <RadioButton look="icon" label="Song radio" className="flex-none" seed={{ kind: 'track', id: current.id, title: current.title, artist: current.artist }} />
         )}
       </div>
 
@@ -331,10 +348,11 @@ export function PlayerBar() {
         <IconButton
           name="queue"
           label="Queue"
-          active={rightPanel === 'nowplaying'}
+          active={rightPanel === 'queue'}
           size="sm"
-          onClick={() => togglePanel('nowplaying')}
+          onClick={() => togglePanel('queue')}
         />
+        {current && <SleepTimerMenu />}
         <DevicePicker />
 
         {/* Volume — icon + slider (styled thumb + accent fill in index.css) */}

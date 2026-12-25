@@ -4,7 +4,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { IconButton, Chip, Cover, Skeleton, EmptyState, Equalizer, Icon } from '../ui'
 import { useArtists, useAlbums, coverUrl, createPlaylist } from '../../lib/libraryApi'
 import { useSyncedPlaylists } from '../../lib/syncedPlaylistApi'
+import { useLikes } from '../../lib/likesStore'
 import { usePlayer } from '../../lib/playerStore'
+import { LikedCover } from '../ui/LikedCover'
 import { ImportPlaylistDialog } from '../ImportPlaylistDialog'
 import type { Album, Artist, SyncedPlaylist } from '../../lib/types'
 
@@ -19,6 +21,7 @@ export function LibraryRail() {
   const current = usePlayer((s) => s.current)
 
   const albums = useAlbums()
+  const likedCount = useLikes((s) => s.tracks?.length ?? 0)
   const artists = useArtists()
   const syncedPlaylists = useSyncedPlaylists()
 
@@ -96,7 +99,16 @@ export function LibraryRail() {
         {isLoading ? (
           <SkeletonRows />
         ) : filter === 'playlists' ? (
-          <PlaylistList items={syncedPlaylists.data ?? []} />
+          <>
+            <LibItem
+              art={<LikedCover size={48} />}
+              name="Liked Songs"
+              meta={`Playlist · ${likedCount.toLocaleString()} songs`}
+              isPlaying={false}
+              onClick={() => navigate('/liked')}
+            />
+            <PlaylistList items={syncedPlaylists.data ?? []} />
+          </>
         ) : filter === 'albums' ? (
           <AlbumList items={albums.data ?? []} current={current} />
         ) : (
@@ -206,18 +218,20 @@ function ArtistList({ items, current }: { items: Artist[]; current: ReturnType<t
 
 // ---- Shared row ----
 interface LibItemProps {
-  coverSrc: string
+  coverSrc?: string
+  /** Drawn instead of a cover image. */
+  art?: React.ReactNode
   name: string
   meta: string
-  rounded: 'md' | 'full'
+  rounded?: 'md' | 'full'
   isPlaying: boolean
   onClick?: () => void
 }
 
-function LibItem({ coverSrc, name, meta, rounded, isPlaying, onClick }: LibItemProps) {
+function LibItem({ coverSrc = '', art, name, meta, rounded = 'md', isPlaying, onClick }: LibItemProps) {
   const inner = (
     <>
-      <Cover src={coverSrc} alt={name} size={48} rounded={rounded} />
+      {art ?? <Cover src={coverSrc} alt={name} size={48} rounded={rounded} />}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5">
           <div

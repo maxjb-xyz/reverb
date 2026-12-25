@@ -16,8 +16,10 @@ vi.mock('../lib/useAlbumPalette', () => ({ useAlbumPalette: vi.fn(() => null) })
 const mockPlayTrackList = vi.fn()
 
 // Mutable box so individual tests can set `current` to simulate playback.
-const mockSyncedPlayerState: { playTrackList: typeof mockPlayTrackList; shuffle: boolean; current: null | { id: string } } = {
+const mockPlayAll = vi.fn()
+const mockSyncedPlayerState: { playTrackList: typeof mockPlayTrackList; playAll: typeof mockPlayAll; shuffle: boolean; current: null | { id: string } } = {
   playTrackList: mockPlayTrackList,
+  playAll: mockPlayAll,
   shuffle: false,
   current: null,
 }
@@ -335,10 +337,10 @@ describe('SyncedPlaylist page', () => {
     expect(srcs).toContain('https://img/owned-cover.jpg')
   })
 
-  it('Play button calls playTrackList with owned tracks at index 0', async () => {
+  it('Play button plays the owned tracks', async () => {
     await renderLoaded()
     fireEvent.click(screen.getByRole('button', { name: /play test synced playlist/i }))
-    expect(mockPlayTrackList).toHaveBeenCalledWith([track1, track2], 0)
+    expect(mockPlayAll).toHaveBeenCalledWith([track1, track2])
   })
 
   it('Play button is disabled when no owned tracks', async () => {
@@ -446,7 +448,7 @@ describe('SyncedPlaylist page', () => {
 
   it('opening "…" menu shows schedule settings + Remove', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     expect(screen.getByRole('switch', { name: 'Auto-sync' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /sync interval/i })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: /auto-download missing/i })).toBeInTheDocument()
@@ -455,7 +457,7 @@ describe('SyncedPlaylist page', () => {
 
   it('toggling Auto-sync calls updateSyncSettings', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     await act(async () => {
       fireEvent.click(screen.getByRole('switch', { name: 'Auto-sync' }))
     })
@@ -468,7 +470,7 @@ describe('SyncedPlaylist page', () => {
 
   it('changing interval Select calls updateSyncSettings with new intervalSec', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     await act(async () => {
       fireEvent.change(screen.getByRole('combobox', { name: /sync interval/i }), {
         target: { value: '604800' },
@@ -483,7 +485,7 @@ describe('SyncedPlaylist page', () => {
 
   it('toggling Auto-download calls updateSyncSettings', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     await act(async () => {
       fireEvent.click(screen.getByRole('switch', { name: /auto-download missing/i }))
     })
@@ -512,7 +514,7 @@ describe('SyncedPlaylist page', () => {
 
   it('Remove (confirm=true) calls deleteSyncedPlaylist and navigates to /library', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
     expect(mockDeleteSyncedPlaylist).not.toHaveBeenCalled()
     await act(async () => {
@@ -524,7 +526,7 @@ describe('SyncedPlaylist page', () => {
 
   it('Remove (confirm=false) does NOT call deleteSyncedPlaylist', async () => {
     await renderLoaded()
-    fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
     expect(mockDeleteSyncedPlaylist).not.toHaveBeenCalled()
@@ -655,7 +657,7 @@ describe('SyncedPlaylist page', () => {
     })
   })
 
-  it('playTrackList receives track with artistExternalId when source row has it', async () => {
+  it('playAll receives track with artistExternalId when source row has it', async () => {
     mockUseSyncedPlaylist.mockReturnValue({
       data: { ...mockDetail, tracks: [ownedRowWithExternalIds] },
       isLoading: false,
@@ -666,8 +668,8 @@ describe('SyncedPlaylist page', () => {
       expect(screen.getByRole('heading', { name: 'Test Synced Playlist' })).toBeInTheDocument(),
     )
     fireEvent.click(screen.getByRole('button', { name: /play test synced playlist/i }))
-    expect(mockPlayTrackList).toHaveBeenCalledOnce()
-    const [tracks] = mockPlayTrackList.mock.calls[0] as [Track[], number]
+    expect(mockPlayAll).toHaveBeenCalledOnce()
+    const [tracks] = mockPlayAll.mock.calls[0] as [Track[]]
     expect(tracks[0]).toMatchObject({ artistExternalId: 'sp-artist-99' })
   })
 
@@ -691,7 +693,7 @@ describe('SyncedPlaylist page', () => {
       })
       wrapper(<SyncedPlaylist />)
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Synced Playlist' })).toBeInTheDocument())
-      fireEvent.click(screen.getByRole('button', { name: /more options/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }))
       expect(screen.queryByRole('switch', { name: 'Auto-sync' })).not.toBeInTheDocument()
       expect(screen.queryByRole('combobox', { name: /sync interval/i })).not.toBeInTheDocument()
     })

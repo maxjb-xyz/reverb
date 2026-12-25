@@ -38,8 +38,8 @@ export default function Discover() {
   const playTrackList = usePlayer((s) => s.playTrackList)
   const current = usePlayer((s) => s.current)
   const playing = usePlayer((s) => s.playing)
-  const shuffle = usePlayer((s) => s.shuffle)
-  const toggleShuffle = usePlayer((s) => s.toggleShuffle)
+  const playAll = usePlayer((s) => s.playAll)
+  const shuffleAll = usePlayer((s) => s.shuffleAll)
   const [heroGone, setHeroGone] = useState(false)
   const [confirmRegen, setConfirmRegen] = useState(false)
   const regen = useRegenerateDiscover()
@@ -74,11 +74,7 @@ export default function Discover() {
   const tracks = discoverTracks(week)
   const context = { kind: 'discover', id: week.week }
   const play = (i = 0) => tracks.length && playTrackList(tracks, i, context)
-  const playShuffled = () => {
-    if (!tracks.length) return
-    if (!shuffle) toggleShuffle()
-    playTrackList(tracks, Math.floor(Math.random() * tracks.length), context)
-  }
+  const playShuffled = () => shuffleAll(tracks, context)
   const fetching = week.items.filter((i) => !i.owned && i.state === 'downloading' && i.jobStatus !== 'failed').length
   const keep = KEEP_RULES.find((k) => k.value === week.prefs.keepRule)
   const items = week.items.filter((i) => i.state !== 'removed' && i.state !== 'expired')
@@ -113,7 +109,7 @@ export default function Discover() {
               {status}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Button variant="primary" onClick={() => play(0)} disabled={!tracks.length} aria-label="Play Discover Weekly">
+              <Button variant="primary" onClick={() => playAll(tracks, context)} disabled={!tracks.length} aria-label="Play Discover Weekly">
                 <Icon name="play" className="w-5 h-5 mr-1" />
                 Play
               </Button>
@@ -140,7 +136,7 @@ export default function Discover() {
           regenerate()
         }}
       />
-      <StickyHeroBar visible={heroGone} title="Discover Weekly" onPlay={() => play(0)} playDisabled={!tracks.length} playLabel="Play Discover Weekly" />
+      <StickyHeroBar visible={heroGone} title="Discover Weekly" onPlay={() => playAll(tracks, context)} playDisabled={!tracks.length} playLabel="Play Discover Weekly" />
 
       {items.length === 0 ? (
         <EmptyState

@@ -1,4 +1,5 @@
 import { api } from './api'
+import { isUnreachable, keepForLater } from './outbox'
 
 // PlayInput is the FE-internal type (camelCase, standard TS convention).
 // recordPlay converts it to the PascalCase wire format that the Go handler
@@ -25,6 +26,7 @@ interface GoPlayInput {
   DurationMs: number
   MsPlayed: number
   Completed: boolean
+  PlayedAt?: number // unix seconds; only when sent later than it happened
 }
 
 // PlayProgress is how much of a recorded play was finally heard.
@@ -33,7 +35,10 @@ export interface PlayProgress {
   completed: boolean
 }
 
-/** Records a qualified play and resolves to its id (null if the server sent none). */
+/**
+ * Records a qualified play and resolves to its id (null if the server sent
+ * none). With the server out of reach the play is kept and sent later.
+ */
 export async function recordPlay(input: PlayInput): Promise<string | null> {
   const wire: GoPlayInput = {
     LibraryTrackID: input.libraryTrackId,
@@ -45,8 +50,14 @@ export async function recordPlay(input: PlayInput): Promise<string | null> {
     Completed: input.completed,
     ...(input.isrc ? { ISRC: input.isrc } : {}),
   }
-  const res = await api.post<{ id?: string } | null>('/plays', wire)
-  return res?.id ?? null
+  try {
+    const res = await api.post<{ id?: string } | null>('/plays', wire)
+    return res?.id ?? null
+  } catch (e) {
+    if (!isUnreachable(e)) throw e
+    keepForLater('/plays', { ...wire, PlayedAt: Math.floor(Date.now() / 1000) })
+    return null
+  }
 }
 
 /**

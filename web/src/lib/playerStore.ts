@@ -1,6 +1,9 @@
 import { create } from 'zustand'
 import { AudioEngine, type PlayerState } from './audioEngine'
 import { loadPlaybackPrefs, savePlaybackPrefs, type PlaybackPrefs } from './playbackPrefs'
+import { streamSrc } from './streamSource'
+import { useConnection } from './connection'
+import { useOffline } from './offlineStore'
 import type { Track } from './types'
 import { contextFromPath, setPlayContext, type PlayContext } from './playContext'
 import {
@@ -14,7 +17,7 @@ import {
 } from './playbackSession'
 
 // Single imperative engine instance, living OUTSIDE React.
-export const engine = new AudioEngine()
+export const engine = new AudioEngine(undefined, streamSrc)
 // Device-level playback preferences. Nothing is routed through Web Audio here:
 // that waits for the first play, which is a user gesture.
 engine.setCrossfade(loadPlaybackPrefs().crossfadeMs)
@@ -73,6 +76,17 @@ function viewState(): PlayerState {
   return isRemote() ? remotePlayerState(local) : local
 }
 
+// Without a connection only saved songs can play, so a list is cut down to
+// those rather than stopping at the first one that isn't there.
+function reachable(tracks: Track[], index: number): { tracks: Track[]; index: number } {
+  if (useConnection.getState().online) return { tracks, index }
+  const { saved } = useOffline.getState()
+  const keep = tracks.filter((t) => saved[t.id] !== undefined)
+  if (keep.length === 0) return { tracks, index }
+  const before = tracks.slice(0, index).filter((t) => saved[t.id] !== undefined).length
+  return { tracks: keep, index: Math.min(before, keep.length - 1) }
+}
+
 // local runs `fn` on this device, or sends `cmd` to the active device.
 function route(cmd: Command, fn: () => void) {
   if (isRemote()) sendCommand(cmd)
@@ -108,7 +122,8 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         return
       }
       setPlayContext(ctx)
-      engine.playTrackList(tracks, startIndex)
+      const reach = reachable(tracks, startIndex)
+      engine.playTrackList(reach.tracks, reach.index)
     },
     playAll: (tracks, context) => {
       if (tracks.length === 0) return

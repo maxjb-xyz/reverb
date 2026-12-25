@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useAlbumDetail } from '../lib/coverageApi'
 import { coverUrl } from '../lib/libraryApi'
+import { OfflineButton } from '../components/OfflineButton'
+import { openTrackMenu } from '../lib/trackMenuStore'
 import { TrackRow } from '../components/ui/TrackRow'
 import { DownloadAction } from '../components/download/DownloadAction'
 import { postBatchDownload } from '../lib/downloadApi'
@@ -68,8 +70,8 @@ export default function Album() {
   const { data: album, isLoading, isError } = useAlbumDetail(source, id)
   useDocumentTitle(album ? `${album.name} · ${album.artist}` : 'Album')
   const playTrackList = usePlayer((s) => s.playTrackList)
-  const toggleShuffle = usePlayer((s) => s.toggleShuffle)
-  const shuffle = usePlayer((s) => s.shuffle)
+  const playAll = usePlayer((s) => s.playAll)
+  const shuffleAll = usePlayer((s) => s.shuffleAll)
   const currentTrack = usePlayer((s) => s.current)
   const isPlaying = usePlayer((s) => s.playing)
   const palette = useAlbumPalette(album?.coverArtId ? coverUrl(album.coverArtId, 300) : album?.coverUrl)
@@ -242,7 +244,7 @@ export default function Album() {
                 variant="primary"
                 size="md"
                 disabled={ownedTracks.length === 0}
-                onClick={() => ownedTracks.length && playTrackList(ownedTracks, 0)}
+                onClick={() => playAll(ownedTracks)}
                 aria-label={`Play ${album.name}`}
               >
                 <Icon name="play" className="w-5 h-5 mr-1" />
@@ -253,10 +255,17 @@ export default function Album() {
                 label={`Shuffle ${album.name}`}
                 onClick={() => {
                   if (!ownedTracks.length) return
-                  if (!shuffle) toggleShuffle()
-                  playTrackList(ownedTracks, 0)
+                  shuffleAll(ownedTracks)
                 }}
                 disabled={ownedTracks.length === 0}
+              />
+              {/* Saving and the menu work on the library copy of the album. */}
+              {source === 'library' && <OfflineButton listKey={`album:${id}`} name={album.name} coverArtId={album.coverArtId} tracks={ownedTracks} />}
+              <IconButton
+                name="more"
+                label="More options"
+                disabled={ownedTracks.length === 0}
+                onClick={(e) => openTrackMenu(e, { tracks: ownedTracks, title: album.name })}
               />
               {/* Acquisition action — ONE capability-gated, mutually-exclusive
                   button. auto_approve → "Download missing" (direct); else request
@@ -290,7 +299,7 @@ export default function Album() {
           </div>
         </header>
       </PageHero>
-      <StickyHeroBar visible={heroGone} title={album.name} rgb={palette?.rgb} onPlay={() => ownedTracks.length && playTrackList(ownedTracks, 0)} playDisabled={ownedTracks.length === 0} playLabel={`Play ${album.name}`} />
+      <StickyHeroBar visible={heroGone} title={album.name} rgb={palette?.rgb} onPlay={() => playAll(ownedTracks)} playDisabled={ownedTracks.length === 0} playLabel={`Play ${album.name}`} />
 
       {/* Request album disclosure modal */}
       {requestDisclosureOpen &&

@@ -15,7 +15,7 @@ import { usePlayer } from '../../lib/playerStore'
 export function MixesRow() {
   const navigate = useNavigate()
   const { data: mixes, isLoading } = useMixes()
-  const playTrackList = usePlayer((s) => s.playTrackList)
+  const playAll = usePlayer((s) => s.playAll)
   const [creating, setCreating] = useState(false)
   const rebuild = useRebuildDailyMixes()
   const push = useToastStore((s) => s.push)
@@ -44,7 +44,7 @@ export function MixesRow() {
               subtitle={m.description || undefined}
               coverId={m.coverArtId || undefined}
               onClick={() => navigate(`/mix/${m.id}`)}
-              onPlay={tracks.length ? () => playTrackList(tracks, 0, { kind: 'mix', id: m.id }) : undefined}
+              onPlay={tracks.length ? () => playAll(tracks, { kind: 'mix', id: m.id }) : undefined}
             />
           )
         })}
