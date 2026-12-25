@@ -34,7 +34,7 @@ func TestBuildCoverageServiceWithDiscoSource(t *testing.T) {
 	}
 }
 
-func TestBuildCoverageServiceNilWithoutDiscoSource(t *testing.T) {
+func TestBuildCoverageServiceWithoutDiscoSource(t *testing.T) {
 	st := newTestStore(t)
 	b := newTestBuilder(t, st)
 
@@ -42,8 +42,8 @@ func TestBuildCoverageServiceNilWithoutDiscoSource(t *testing.T) {
 	sources := []search.SearchSource{&stubSource{}}
 	var lib library.LibraryAdapter = &stubLib{}
 
-	if cov := b.BuildCoverageService(sources, lib, func() int64 { return 0 }); cov != nil {
-		t.Fatal("expected nil coverage service when no source implements DiscoSource")
+	if cov := b.BuildCoverageService(sources, lib, func() int64 { return 0 }); cov == nil {
+		t.Fatal("library album and artist pages must work without an outside source")
 	}
 }
 

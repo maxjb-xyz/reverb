@@ -146,12 +146,10 @@ func (c *coverageCache) GetLibraryAlbumIDByExternal(ctx context.Context, source,
 	return row.LibraryAlbumID
 }
 
-// BuildCoverageService constructs a *coverage.Service from the built services: the
-// every enabled search source implementing coverage.DiscoSource,
-// the library adapter, a matching.Service over the same library, the cache adapter,
-// and nowFn. It returns nil when there is no DiscoSource-capable source or no
-// library — coverage needs both an external discography source and a library to
-// match against. The API handlers return 503 when the service is nil.
+// BuildCoverageService constructs the service behind artist and album pages from
+// the library adapter and every enabled search source that lists discographies.
+// Without such a source, library pages still work and show what is owned. It
+// returns nil when there is no library; the API handlers then answer 503.
 func (b *Builder) BuildCoverageService(
 	sources []search.SearchSource,
 	lib library.LibraryAdapter,
@@ -169,9 +167,6 @@ func (b *Builder) BuildCoverageService(
 				defaultSource = s.Name()
 			}
 		}
-	}
-	if len(sourcesByName) == 0 {
-		return nil
 	}
 	matcher := matching.NewService(lib, b.queries, b.version.LibraryVersion)
 	cache := NewCoverageCache(b.queries)

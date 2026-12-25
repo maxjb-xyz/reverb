@@ -4,6 +4,7 @@ package coverage
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -323,6 +324,8 @@ func TestAlbumDetailLibraryMergesFullTracklist(t *testing.T) {
 			{Source: "spotify", ExternalID: "et1", Title: "Everything in Its Right Place", Artist: "Radiohead", CoverURL: "https://img/et1.jpg", Type: core.EntityTrack},
 			{Source: "spotify", ExternalID: "et2", Title: "Kid A", Artist: "Radiohead", CoverURL: "https://img/et2.jpg", Type: core.EntityTrack},
 			{Source: "spotify", ExternalID: "et3", Title: "The National Anthem", Artist: "Radiohead", CoverURL: "https://img/et3.jpg", Type: core.EntityTrack},
+			{Source: "spotify", ExternalID: "et4", Title: "Optimistic", Artist: "Radiohead", CoverURL: "https://img/et4.jpg", Type: core.EntityTrack},
+			{Source: "spotify", ExternalID: "et5", Title: "Idioteque", Artist: "Radiohead", CoverURL: "https://img/et5.jpg", Type: core.EntityTrack},
 		},
 	}
 	disco := fakeDisco{
@@ -331,13 +334,12 @@ func TestAlbumDetailLibraryMergesFullTracklist(t *testing.T) {
 		},
 		albums: map[string]core.ExternalAlbum{"AL": extAlbum},
 	}
-	// matcher owns et1 and et2 but not et3; the matched candidates carry artist/
-	// album/cover ids that must be threaded onto the synthesized LibraryTrack.
+	// The matcher knows et1 and, from another album, et5. et2 and et3 are on this
+	// library album all the same; et4 is the one that's missing.
 	m := fakeMatcher{
-		owned: map[string]string{"et1": "lt1", "et2": "lt2"},
+		owned: map[string]string{"et1": "lt1", "et5": "lt9"},
 		meta: map[string]core.Track{
-			"et1": {ArtistID: "ar1", AlbumID: "al1", CoverArtID: "cv1"},
-			"et2": {ArtistID: "ar2", AlbumID: "al2", CoverArtID: "cv2"},
+			"et5": {ArtistID: "ar9", AlbumID: "al9", CoverArtID: "cv9"},
 		},
 	}
 	svc := NewService(disco, m, fakeLibrary{}, newMemCache(), func() int64 { return 1 }, func(context.Context) (int64, error) { return 1, nil })
@@ -345,11 +347,11 @@ func TestAlbumDetailLibraryMergesFullTracklist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if det.TotalCount != 3 {
-		t.Errorf("TotalCount: want 3, got %d", det.TotalCount)
+	if det.TotalCount != 5 {
+		t.Errorf("TotalCount: want 5, got %d", det.TotalCount)
 	}
-	if det.OwnedCount != 2 {
-		t.Errorf("OwnedCount: want 2, got %d", det.OwnedCount)
+	if det.OwnedCount != 4 {
+		t.Errorf("OwnedCount: want 4, got %d", det.OwnedCount)
 	}
 	if det.Source != "library" {
 		t.Errorf("Source: want %q, got %q", "library", det.Source)
@@ -376,13 +378,19 @@ func TestAlbumDetailLibraryMergesFullTracklist(t *testing.T) {
 			t.Errorf("track[%d] CoverURL: want %q, got %q", i, wantCover, tr.CoverURL)
 		}
 	}
-	// Owned rows must thread the matched candidate's artist/album/cover ids onto the
-	// synthesized LibraryTrack (so the FE renders clickable artist + album links).
-	if lt := det.Tracks[0].LibraryTrack; lt == nil || lt.ArtistID != "ar1" || lt.AlbumID != "al1" || lt.CoverArtID != "cv1" {
-		t.Errorf("track[0] LibraryTrack metadata not threaded: %+v", lt)
+	if det.Tracks[3].State != core.CoverageNone {
+		t.Errorf("track[3] should be the missing one: %+v", det.Tracks[3])
 	}
-	if lt := det.Tracks[1].LibraryTrack; lt == nil || lt.ArtistID != "ar2" || lt.AlbumID != "al2" || lt.CoverArtID != "cv2" {
-		t.Errorf("track[1] LibraryTrack metadata not threaded: %+v", lt)
+	// This album's own copies are used, with everything the library knows of them.
+	for i, want := range []string{"lt1", "lt2", "lt3"} {
+		if lt := det.Tracks[i].LibraryTrack; lt == nil || lt.ID != want || lt.TrackNumber != i+1 {
+			t.Errorf("track[%d]: want %s, got %+v", i, want, lt)
+		}
+	}
+	// A copy from another album must carry its artist/album/cover ids (so the FE
+	// renders clickable artist + album links).
+	if lt := det.Tracks[4].LibraryTrack; lt == nil || lt.ID != "lt9" || lt.ArtistID != "ar9" || lt.AlbumID != "al9" || lt.CoverArtID != "cv9" {
+		t.Errorf("track[4] LibraryTrack metadata not threaded: %+v", lt)
 	}
 }
 
@@ -716,5 +724,67 @@ func TestArtistDetailLibraryAlbumsSearchError(t *testing.T) {
 	}
 	if len(det.LibraryAlbums) != 0 {
 		t.Fatalf("LibraryAlbums: want empty on search error, got %d entries", len(det.LibraryAlbums))
+	}
+}
+
+// downDisco is a source that finds the album but can't deliver it.
+type downDisco struct{ fakeDisco }
+
+func (downDisco) GetAlbum(context.Context, string) (core.ExternalAlbum, error) {
+	return core.ExternalAlbum{}, errors.New("source down")
+}
+func (downDisco) GetArtistDiscography(context.Context, string) ([]core.ExternalAlbum, error) {
+	return nil, errors.New("source down")
+}
+
+func TestLibraryPagesOpenWithoutAnOutsideSource(t *testing.T) {
+	found := fakeDisco{
+		artists:     []core.ExternalResult{{Title: "Radiohead", ExternalID: "ar"}},
+		albumSearch: []core.ExternalResult{{Title: "Kid A", Artist: "Radiohead", ExternalID: "al"}},
+	}
+	version := func(context.Context) (int64, error) { return 1, nil }
+	for name, sources := range map[string]map[string]DiscoSource{
+		"none configured": {},
+		"source is down":  {"deezer": downDisco{found}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lib := fakeLibrary{searchAlbums: []core.Album{{ID: "libAlbum1", Name: "Kid A", Artist: "Radiohead", ArtistID: "libArtist1"}}}
+			svc := NewMultiService(sources, "deezer", fakeMatcher{}, lib, newMemCache(), func() int64 { return 0 }, version)
+			al, err := svc.AlbumDetail(context.Background(), "library", "libAlbum1")
+			if err != nil || al.OwnedCount != 3 || al.TotalCount != 3 {
+				t.Fatalf("album: %+v, %v", al, err)
+			}
+			ar, err := svc.ArtistDetail(context.Background(), "library", "libArtist1")
+			if err != nil || ar.Name != "Radiohead" || len(ar.LibraryAlbums) != 1 {
+				t.Fatalf("artist: %+v, %v", ar, err)
+			}
+		})
+	}
+}
+
+func TestAlbumDetailKeepsEveryOwnedSong(t *testing.T) {
+	src := fakeDisco{
+		albumSearch: []core.ExternalResult{{Title: "Kid A", Artist: "Radiohead", ExternalID: "al"}},
+		albums: map[string]core.ExternalAlbum{"al": {Name: "Kid A", Artist: "Radiohead", Tracks: []core.ExternalResult{
+			{Title: "Kid A", Artist: "Radiohead", ExternalID: "e1"},
+			{Title: "Optimistic", Artist: "Radiohead", ExternalID: "e2"},
+		}}},
+	}
+	svc := NewMultiService(map[string]DiscoSource{"deezer": src}, "deezer", fakeMatcher{}, fakeLibrary{}, newMemCache(),
+		func() int64 { return 0 }, func(context.Context) (int64, error) { return 1, nil })
+	al, err := svc.AlbumDetail(context.Background(), "library", "libAlbum1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tr := range al.Tracks {
+		id := "missing"
+		if tr.LibraryTrack != nil {
+			id = tr.LibraryTrack.ID
+		}
+		got = append(got, id)
+	}
+	if want := "lt2 missing lt1 lt3"; strings.Join(got, " ") != want || al.OwnedCount != 3 || al.TotalCount != 4 {
+		t.Fatalf("got %v owned %d of %d, want %s", got, al.OwnedCount, al.TotalCount, want)
 	}
 }

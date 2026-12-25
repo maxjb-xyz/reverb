@@ -11,8 +11,7 @@ import (
 )
 
 // CoverageService is the slice of *coverage.Service the API needs. *coverage.Service
-// satisfies it. Any may be nil when no DiscoSource-capable search adapter is enabled,
-// in which case the handlers return 503.
+// satisfies it. It is nil when no library is configured; the handlers then return 503.
 type CoverageService interface {
 	ArtistDetail(ctx context.Context, source, id string) (core.ArtistDetail, error)
 	ArtistProfile(ctx context.Context, source, id string) (core.ExternalArtist, error)
@@ -23,7 +22,7 @@ type CoverageService interface {
 }
 
 // coverage returns the currently active coverage service under the read lock.
-// It may be nil when no coverage-capable source is configured.
+// It is nil when no library is configured.
 func (s *Server) coverage() CoverageService {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

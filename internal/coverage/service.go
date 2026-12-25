@@ -131,17 +131,21 @@ func (s *Service) ArtistDetail(ctx context.Context, source, id string) (core.Art
 	det := core.ArtistDetail{Source: source, ID: id}
 	if source == "library" {
 		externalSource = s.defaultSource
-		src, srcErr := s.source(externalSource)
-		if srcErr != nil {
-			return det, srcErr
-		}
 		libArtistID = id
 		art, err := s.lib.GetArtist(ctx, id)
 		if err != nil {
 			return det, err
 		}
 		det.Name, det.CoverArtID, det.LibraryArtistID = art.Name, art.CoverArtID, id
-		extID, _, _ = ResolveArtist(ctx, externalSource, src, s.lib, s.cache, s.now, id)
+		// No source, or no answer from it: the library's own albums still show.
+		if src, srcErr := s.source(externalSource); srcErr == nil {
+			extID, _, _ = ResolveArtist(ctx, externalSource, src, s.lib, s.cache, s.now, id)
+			if extID != "" {
+				if _, dErr := s.discography(ctx, externalSource, extID); dErr != nil {
+					extID = ""
+				}
+			}
+		}
 	} else {
 		extID = id
 	}
@@ -446,45 +450,21 @@ func (s *Service) AlbumDetail(ctx context.Context, source, id string) (core.Albu
 		if err != nil {
 			return core.AlbumDetail{}, err
 		}
-		extID, ok := s.resolveExternalAlbum(ctx, s.defaultSource, al)
-		if ok {
-			src, srcErr := s.source(s.defaultSource)
-			if srcErr != nil {
-				return core.AlbumDetail{}, srcErr
+		// The full track list adds what's missing. The album is the listener's own,
+		// so it opens whether or not the outside source answers.
+		if extID, ok := s.resolveExternalAlbum(ctx, s.defaultSource, al); ok {
+			if det, dErr := s.ownedAlbumDetail(ctx, al, extID); dErr == nil {
+				return det, nil
 			}
-			full, fErr := src.GetAlbum(ctx, extID)
-			if fErr != nil {
-				return core.AlbumDetail{}, fErr
+			if err := ctx.Err(); err != nil {
+				return core.AlbumDetail{}, err
 			}
-			det, dErr := s.albumDetailFromExternal(ctx, full)
-			if dErr != nil {
-				return core.AlbumDetail{}, dErr
-			}
-			// Override with library-authoritative metadata.
-			det.Source = "library"
-			det.ID = al.ID
-			det.LibraryAlbumID = al.ID
-			det.Name = al.Name
-			det.Artist = al.Artist
-			det.ArtistID = al.ArtistID
-			det.CoverArtID = al.CoverArtID
-			det.Year = al.Year
-			det.CoverURL = ""
-			return det, nil
 		}
-		// Fallback: no external match — return all library tracks as owned.
-		det := core.AlbumDetail{
-			Source: "library", ID: al.ID, Name: al.Name, Artist: al.Artist, ArtistID: al.ArtistID,
-			CoverArtID: al.CoverArtID, Year: al.Year, LibraryAlbumID: al.ID,
-			OwnedCount: len(al.Tracks), TotalCount: len(al.Tracks),
-		}
+		det := libraryAlbumDetail(al)
 		for _, t := range al.Tracks {
-			tt := t
-			det.Tracks = append(det.Tracks, core.AlbumDetailTrack{
-				State: core.CoverageFull, LibraryTrack: &tt, Title: t.Title, Artist: t.Artist,
-				TrackNumber: t.TrackNumber, DurationMs: t.DurationMs,
-			})
+			det.Tracks = append(det.Tracks, ownedTrack(t))
 		}
+		det.OwnedCount, det.TotalCount = len(al.Tracks), len(al.Tracks)
 		return det, nil
 	}
 	src, err := s.source(source)
@@ -496,4 +476,74 @@ func (s *Service) AlbumDetail(ctx context.Context, source, id string) (core.Albu
 		return core.AlbumDetail{}, err
 	}
 	return s.albumDetailFromExternal(ctx, full)
+}
+
+func libraryAlbumDetail(al core.Album) core.AlbumDetail {
+	return core.AlbumDetail{
+		Source: "library", ID: al.ID, Name: al.Name, Artist: al.Artist, ArtistID: al.ArtistID,
+		CoverArtID: al.CoverArtID, Year: al.Year, LibraryAlbumID: al.ID,
+	}
+}
+
+func ownedTrack(t core.Track) core.AlbumDetailTrack {
+	return core.AlbumDetailTrack{
+		State: core.CoverageFull, LibraryTrack: &t, Title: t.Title, Artist: t.Artist,
+		TrackNumber: t.TrackNumber, DurationMs: t.DurationMs,
+	}
+}
+
+// ownedAlbumDetail lays the outside source's track list over a library album.
+// Each song plays from this album's own copy when there is one, and songs only
+// the library has (bonus tracks, another edition) follow at the end.
+func (s *Service) ownedAlbumDetail(ctx context.Context, al core.Album, extID string) (core.AlbumDetail, error) {
+	src, err := s.source(s.defaultSource)
+	if err != nil {
+		return core.AlbumDetail{}, err
+	}
+	full, err := src.GetAlbum(ctx, extID)
+	if err != nil {
+		return core.AlbumDetail{}, err
+	}
+	ext, err := s.albumDetailFromExternal(ctx, full)
+	if err != nil {
+		return core.AlbumDetail{}, err
+	}
+	used := make([]bool, len(al.Tracks))
+	take := func(match func(core.Track) bool) *core.Track {
+		for i := range al.Tracks {
+			if !used[i] && match(al.Tracks[i]) {
+				used[i] = true
+				t := al.Tracks[i]
+				return &t
+			}
+		}
+		return nil
+	}
+	det := libraryAlbumDetail(al)
+	for _, dt := range ext.Tracks {
+		var own *core.Track
+		if dt.LibraryTrack != nil {
+			own = take(func(t core.Track) bool { return t.ID == dt.LibraryTrack.ID })
+		}
+		if own == nil {
+			title := matching.Normalize(dt.Title)
+			own = take(func(t core.Track) bool { return title != "" && matching.Normalize(t.Title) == title })
+		}
+		if own != nil {
+			dt.State, dt.LibraryTrack, dt.ExternalRef = core.CoverageFull, own, nil
+		}
+		det.Tracks = append(det.Tracks, dt)
+	}
+	for i, t := range al.Tracks {
+		if !used[i] {
+			det.Tracks = append(det.Tracks, ownedTrack(t))
+		}
+	}
+	det.TotalCount = len(det.Tracks)
+	for _, dt := range det.Tracks {
+		if dt.State == core.CoverageFull {
+			det.OwnedCount++
+		}
+	}
+	return det, nil
 }
