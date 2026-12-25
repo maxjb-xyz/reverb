@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AudioEngine, PlayerSnapshot, PlayerState, RepeatMode } from './audioEngine'
+import type { QueueTrack } from './playQueue'
 import type { Track } from './types'
 import { setPlayContext, type PlayContext } from './playContext'
 
@@ -22,7 +23,7 @@ export interface Device {
 
 /** What the active device last reported (server times in unix ms). */
 export interface RemoteState {
-  queue: Track[]
+  queue: QueueTrack[]
   index: number
   positionMs: number
   playing: boolean
@@ -55,6 +56,9 @@ export interface Command {
     | 'jumpTo'
     | 'playTracks'
     | 'enqueue'
+    | 'playNext'
+    | 'addToQueue'
+    | 'clearQueued'
     | 'removeAt'
     | 'moveItem'
   tracks?: Track[]
@@ -179,6 +183,8 @@ export function remotePlayerState(local: PlayerState, s: SessionStore = useSessi
     repeat: r?.repeat ?? 'off',
     crossfadeMs: local.crossfadeMs,
     speaking: false,
+    reconnecting: false,
+    stopAfterCurrent: false,
   }
 }
 
@@ -239,7 +245,7 @@ function report(st: PlayerState) {
 }
 
 function structuralKey(st: PlayerState): string {
-  return `${st.queue.length}|${st.queue.map((t) => t.id).join(',')}|${st.index}|${st.playing}|${st.shuffle}|${st.repeat}|${st.volume}`
+  return `${st.queue.length}|${st.queue.map((t) => (t.queued ? `${t.id}*` : t.id)).join(',')}|${st.index}|${st.playing}|${st.shuffle}|${st.repeat}|${st.volume}`
 }
 
 function onEngineState(st: PlayerState) {
@@ -325,6 +331,14 @@ function applyCommand(cmd: Command) {
     case 'enqueue':
       if (cmd.track) e.enqueue(cmd.track)
       return
+    case 'playNext':
+      if (cmd.tracks?.length) e.playNext(cmd.tracks)
+      return
+    case 'addToQueue':
+      if (cmd.tracks?.length) e.addToQueue(cmd.tracks)
+      return
+    case 'clearQueued':
+      return e.clearQueued()
     case 'playTracks':
       if (!cmd.tracks?.length) return
       setPlayContext(cmd.context ?? { kind: 'other' })
@@ -468,6 +482,9 @@ export function sendCommand(cmd: Command) {
     const idx = c.index ?? 0
     const start = Math.max(0, Math.min(idx - 100, c.tracks.length - MAX_COMMAND_TRACKS))
     c = { ...c, tracks: c.tracks.slice(start, start + MAX_COMMAND_TRACKS), index: idx - start }
+  }
+  if ((c.action === 'playNext' || c.action === 'addToQueue') && c.tracks && c.tracks.length > MAX_COMMAND_TRACKS) {
+    c = { ...c, tracks: c.tracks.slice(0, MAX_COMMAND_TRACKS) }
   }
   if (c.action === 'jumpTo' || c.action === 'removeAt' || c.action === 'moveItem') {
     c = { ...c, base: useSession.getState().remote?.queueOffset ?? 0 }

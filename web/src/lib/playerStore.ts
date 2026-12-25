@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { AudioEngine, type PlayerState } from './audioEngine'
-import { loadPlaybackPrefs, savePlaybackPrefs } from './playbackPrefs'
+import { loadPlaybackPrefs, savePlaybackPrefs, type PlaybackPrefs } from './playbackPrefs'
 import type { Track } from './types'
 import { contextFromPath, setPlayContext, type PlayContext } from './playContext'
 import {
@@ -18,6 +18,9 @@ export const engine = new AudioEngine()
 // Device-level playback preferences. Nothing is routed through Web Audio here:
 // that waits for the first play, which is a user gesture.
 engine.setCrossfade(loadPlaybackPrefs().crossfadeMs)
+engine.setNormalize(loadPlaybackPrefs().normalize)
+// Pick a dropped song up the moment the connection is back.
+if (typeof window !== 'undefined') window.addEventListener('online', () => engine.reconnectNow())
 // This tab is a device in the account's listening session.
 attachEngine(engine)
 
@@ -28,7 +31,21 @@ interface PlayerActions {
    * page the user pressed play on. Listens are stamped with it.
    */
   playTrackList(tracks: Track[], startIndex: number, context?: PlayContext): void
+  /**
+   * Play a whole album, playlist or mix from its Play button: from the top, or
+   * from a random song when shuffle is on.
+   */
+  playAll(tracks: Track[], context?: PlayContext): void
+  /** Play a whole list shuffled, turning shuffle on. */
+  shuffleAll(tracks: Track[], context?: PlayContext): void
+  /** Add to the very end of the queue (radio, downloads that just finished). */
   enqueue(t: Track): void
+  /** Queue right after the current song. */
+  playNext(tracks: Track[]): void
+  /** Queue after songs already queued, before the rest of the album or playlist. */
+  addToQueue(tracks: Track[]): void
+  /** Drop the upcoming songs the listener queued. */
+  clearQueued(): void
   removeAt(i: number): void
   moveItem(from: number, to: number): void
   jumpTo(index: number): void
@@ -43,6 +60,8 @@ interface PlayerActions {
   cycleRepeat(): void
   /** Crossfade length in ms (0 = off); remembered on this device. */
   setCrossfade(ms: number): void
+  /** Change playback preferences; remembered on this device. */
+  setPrefs(p: Partial<PlaybackPrefs>): void
 }
 
 export type PlayerStore = PlayerState & PlayerActions
@@ -60,7 +79,7 @@ function route(cmd: Command, fn: () => void) {
   else fn()
 }
 
-export const usePlayer = create<PlayerStore>((set) => {
+export const usePlayer = create<PlayerStore>((set, get) => {
   // Mirror the engine into the store, unless a remote device is shown.
   engine.subscribe((s) => {
     if (!isRemote()) set(s)
@@ -91,6 +110,18 @@ export const usePlayer = create<PlayerStore>((set) => {
       setPlayContext(ctx)
       engine.playTrackList(tracks, startIndex)
     },
+    playAll: (tracks, context) => {
+      if (tracks.length === 0) return
+      get().playTrackList(tracks, get().shuffle ? Math.floor(Math.random() * tracks.length) : 0, context)
+    },
+    shuffleAll: (tracks, context) => {
+      if (tracks.length === 0) return
+      if (!get().shuffle) get().toggleShuffle()
+      get().playTrackList(tracks, Math.floor(Math.random() * tracks.length), context)
+    },
+    playNext: (tracks) => route({ action: 'playNext', tracks }, () => engine.playNext(tracks)),
+    addToQueue: (tracks) => route({ action: 'addToQueue', tracks }, () => engine.addToQueue(tracks)),
+    clearQueued: () => route({ action: 'clearQueued' }, () => engine.clearQueued()),
     enqueue: (t) => route({ action: 'enqueue', track: t }, () => engine.enqueue(t)),
     removeAt: (i) => route({ action: 'removeAt', index: i }, () => engine.removeAt(i)),
     moveItem: (from, to) => route({ action: 'moveItem', from, to }, () => engine.moveItem(from, to)),
@@ -111,6 +142,11 @@ export const usePlayer = create<PlayerStore>((set) => {
     setCrossfade: (ms) => {
       engine.setCrossfade(ms)
       savePlaybackPrefs({ ...loadPlaybackPrefs(), crossfadeMs: engine.getState().crossfadeMs })
+    },
+    setPrefs: (p) => {
+      savePlaybackPrefs({ ...loadPlaybackPrefs(), ...p })
+      if (p.normalize !== undefined) engine.setNormalize(p.normalize)
+      if (p.crossfadeMs !== undefined) engine.setCrossfade(p.crossfadeMs)
     },
   }
 })

@@ -28,6 +28,9 @@ class FakeAudio implements AudioElement {
   duration = 0
   volume = 1
   paused = true
+  readyState: number | undefined = undefined
+  error: { code: number } | null = null
+  loads = 0
   private listeners: Record<string, Array<() => void>> = {}
   buffered = { length: 0, end: () => 0, start: () => 0 }
   async play() {
@@ -36,7 +39,9 @@ class FakeAudio implements AudioElement {
   pause() {
     this.paused = true
   }
-  load() {}
+  load() {
+    this.loads++
+  }
   addEventListener(type: string, cb: () => void) {
     ;(this.listeners[type] ||= []).push(cb)
   }
@@ -200,12 +205,51 @@ describe('AudioEngine queue + transport', () => {
     expect(engine.getState().index).toBe(0) // unchanged
   })
 
-  it('playAt aligns shufflePos so next stays coherent', () => {
+  it('the queue shows the shuffled order, so jumping to an entry plays what it says', () => {
     engine.playTrackList(list, 0)
     engine.toggleShuffle()
+    const shown = engine.getState().queue[2]
     engine.playAt(2)
-    expect(engine.getState().index).toBe(2)
-    expect(engine.getState().current?.id).toBe('3')
+    expect(engine.getState().current?.id).toBe(shown.id)
+  })
+
+  it('playing a list with shuffle on starts with the chosen song', () => {
+    engine.toggleShuffle()
+    engine.playTrackList(list, 2)
+    const s = engine.getState()
+    expect(s.current?.id).toBe('3')
+    expect(s.index).toBe(0)
+    expect(s.queue.map((t) => t.id).sort()).toEqual(['1', '2', '3'])
+  })
+
+  it('queued songs play next and leave the current song alone', () => {
+    engine.playTrackList(list, 0)
+    const loads = audios[0].loads
+    engine.addToQueue([track('x')])
+    engine.playNext([track('y')])
+    expect(audios[0].loads).toBe(loads)
+    engine.next()
+    expect(engine.getState().current?.id).toBe('y')
+    engine.next()
+    expect(engine.getState().current?.id).toBe('x')
+    engine.next()
+    expect(engine.getState().current?.id).toBe('2')
+  })
+
+  it('preloads whatever comes next as the queue changes', () => {
+    engine.playTrackList(list, 0)
+    expect(audios[1].src).toBe('mock://2')
+    engine.playNext([track('x')])
+    expect(audios[1].src).toBe('mock://x')
+    engine.clearQueued()
+    expect(audios[1].src).toBe('mock://2')
+  })
+
+  it('removing the only song stops playback', () => {
+    engine.playTrackList([track('1')], 0)
+    engine.removeAt(0)
+    expect(engine.getState()).toMatchObject({ current: null, playing: false, index: -1 })
+    expect(audios[0].paused).toBe(true)
   })
 
   it('setVolume clamps 0..1 and notifies subscribers', () => {
@@ -383,7 +427,11 @@ describe('AudioEngine session restore', () => {
   it('snapshot round-trips through restore', () => {
     const { engine } = newEngine()
     engine.restore(snap())
-    expect(engine.snapshot()).toEqual(snap())
+    const saved = engine.snapshot()
+    expect(saved).toMatchObject(snap())
+    const { engine: other } = newEngine()
+    other.restore(saved)
+    expect(other.snapshot()).toEqual(saved)
   })
 })
 
@@ -480,6 +528,7 @@ describe('AudioEngine crossfade', () => {
     vi.advanceTimersByTime(5000)
     at(audios[1], 42)
     expect(engine.getState().currentTimeMs).toBe(42_000)
+    audios[1].error = { code: 3 } // a broken file, not a lost connection
     audios[1].fire('error')
     expect(engine.getState().index).toBe(2)
   })
@@ -620,5 +669,221 @@ describe('AudioEngine voice-over', () => {
     plain.audios[2].fire('ended')
     await done
     expect(plain.audios[0].volume).toBeCloseTo(0.8)
+  })
+})
+
+describe('AudioEngine gapless track changes', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  // The next song sits fully loaded on the second element.
+  function ready(durations = 200) {
+    const made = newEngine()
+    const songs = ['1', '2', '3'].map((id) => ({ ...track(id), durationMs: durations * 1000 }))
+    made.engine.playTrackList(songs, 0)
+    made.audios[1].readyState = 4
+    made.audios[0].duration = durations
+    return made
+  }
+
+  it('starts the preloaded element instead of loading the next song again', () => {
+    const { engine, audios } = ready()
+    const loads = audios[1].loads
+    audios[0].fire('ended')
+    expect(engine.getState().current?.id).toBe('2')
+    expect(audios[1].paused).toBe(false)
+    expect(audios[1].loads).toBe(loads)
+    expect(audios[0].src).toBe('mock://3') // the freed element warms up the one after
+  })
+
+  it('skipping uses the preloaded song too, and silences the old one', () => {
+    const { engine, audios } = ready()
+    engine.next()
+    expect(audios[1].paused).toBe(false)
+    expect(audios[0].paused).toBe(true)
+  })
+
+  it('starts the next song just before the current one ends', () => {
+    const { engine, audios } = ready()
+    audios[0].currentTime = 199
+    audios[0].fire('timeupdate')
+    vi.advanceTimersByTime(900)
+    expect(engine.getState().current?.id).toBe('1')
+    audios[0].currentTime = 199.94
+    vi.advanceTimersByTime(60)
+    expect(engine.getState().current?.id).toBe('2')
+    expect(audios[1].paused).toBe(false)
+    expect(audios[0].paused).toBe(false) // its last moment plays out
+    audios[0].fire('ended') // the old element no longer drives the queue
+    expect(engine.getState().current?.id).toBe('2')
+    vi.advanceTimersByTime(500)
+    expect(audios[0].src).toBe('mock://3')
+  })
+
+  it('does not hand over early when the length is in doubt', () => {
+    const { engine, audios } = ready()
+    audios[0].duration = 150 // the header says 150 s, the library 200 s
+    audios[0].currentTime = 149
+    audios[0].fire('timeupdate')
+    vi.advanceTimersByTime(2000)
+    expect(engine.getState().current?.id).toBe('1')
+  })
+
+  it('pausing or seeking back cancels a planned handover', () => {
+    for (const act of ['pause', 'seek'] as const) {
+      const { engine, audios } = ready()
+      audios[0].currentTime = 199
+      audios[0].fire('timeupdate')
+      if (act === 'pause') engine.pause()
+      else engine.seekMs(10_000)
+      vi.advanceTimersByTime(2000)
+      expect(engine.getState().current?.id).toBe('1')
+    }
+  })
+
+  it('falls back to the element a tap unlocked when the browser blocks the other', async () => {
+    const { engine, audios } = ready()
+    audios[1].play = () => Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }))
+    audios[0].fire('ended')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.getState()).toMatchObject({ playing: true })
+    expect(engine.getState().current?.id).toBe('2')
+    expect(audios[0].src).toBe('mock://2')
+    expect(audios[0].paused).toBe(false)
+  })
+})
+
+describe('AudioEngine dropped streams', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  function midSong() {
+    const made = newEngine()
+    made.engine.playTrackList(['1', '2'].map((id) => ({ ...track(id), durationMs: 200_000 })), 0)
+    made.audios[0].duration = 200
+    made.audios[0].currentTime = 80
+    made.audios[0].fire('timeupdate')
+    return made
+  }
+
+  it('picks the song up where it stopped', () => {
+    const { engine, audios } = midSong()
+    audios[0].error = { code: 2 }
+    audios[0].fire('error')
+    expect(engine.getState()).toMatchObject({ playing: true, reconnecting: true })
+    audios[0].currentTime = 0
+    vi.advanceTimersByTime(500)
+    expect(audios[0].currentTime).toBe(80)
+    audios[0].fire('playing')
+    expect(engine.getState()).toMatchObject({ playing: true, reconnecting: false, currentTimeMs: 80_000 })
+    expect(engine.getState().current?.id).toBe('1')
+  })
+
+  it('keeps the place through repeated failures, then pauses there instead of skipping', () => {
+    const { engine, audios } = midSong()
+    for (let i = 0; i < 7; i++) {
+      audios[0].fire('error')
+      audios[0].currentTime = 0
+      audios[0].fire('timeupdate')
+      vi.advanceTimersByTime(20_000)
+    }
+    expect(engine.getState()).toMatchObject({ playing: false, reconnecting: false, currentTimeMs: 80_000 })
+    expect(engine.getState().current?.id).toBe('1')
+    engine.play()
+    expect(audios[0].currentTime).toBe(80)
+    expect(engine.getState().playing).toBe(true)
+  })
+
+  it('reconnects at once when the browser comes back online', () => {
+    const { engine, audios } = midSong()
+    audios[0].fire('error')
+    const loads = audios[0].loads
+    engine.reconnectNow()
+    expect(audios[0].loads).toBe(loads + 1)
+  })
+
+  it('pausing while reconnecting stops trying', () => {
+    const { engine, audios } = midSong()
+    audios[0].fire('error')
+    const loads = audios[0].loads
+    engine.pause()
+    vi.advanceTimersByTime(60_000)
+    expect(audios[0].loads).toBe(loads)
+    expect(engine.getState()).toMatchObject({ playing: false, currentTimeMs: 80_000 })
+  })
+
+  it('asks for the stream again when the browser cannot seek in it', () => {
+    const { engine, audios } = midSong()
+    const loads = audios[0].loads
+    audios[0].readyState = 4
+    Object.assign(audios[0], { seekable: { length: 1, start: () => 0, end: () => 100 } })
+    engine.seekMs(90_000)
+    expect(audios[0].loads).toBe(loads)
+    engine.seekMs(150_000)
+    expect(audios[0].loads).toBe(loads + 1)
+    expect(audios[0].currentTime).toBe(150)
+    expect(audios[0].paused).toBe(false)
+  })
+})
+
+describe('AudioEngine levels and sleep', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('turns a loud song down and leaves others alone', () => {
+    const { engine, audios } = newEngine()
+    engine.setNormalize(true)
+    engine.setTrackGain('1', -6)
+    engine.playTrackList(list, 0)
+    expect(audios[0].volume).toBeCloseTo(0.501, 2)
+    expect(audios[1].volume).toBe(1) // song 2 has no gain yet
+    engine.setVolume(0.5)
+    expect(audios[0].volume).toBeCloseTo(0.25, 2)
+    expect(engine.getState().volume).toBe(0.5)
+    engine.setNormalize(false)
+    expect(audios[0].volume).toBe(0.5)
+  })
+
+  it('never asks an element for more than full volume', () => {
+    const { engine, audios } = newEngine()
+    engine.setNormalize(true)
+    engine.setTrackGain('1', 9)
+    engine.playTrackList(list, 0)
+    expect(audios[0].volume).toBe(1)
+    engine.setVolume(0.3) // room to raise it now
+    expect(audios[0].volume).toBeCloseTo(0.3 * 2.818, 2)
+  })
+
+  it('eases into a gain that arrives while the song plays', () => {
+    const { engine, audios } = newEngine()
+    engine.setNormalize(true)
+    engine.playTrackList(list, 0)
+    engine.setTrackGain('1', -6)
+    vi.advanceTimersByTime(200)
+    expect(audios[0].volume).toBeGreaterThan(0.6)
+    expect(audios[0].volume).toBeLessThan(0.9)
+    vi.advanceTimersByTime(400)
+    expect(audios[0].volume).toBeCloseTo(0.501, 2)
+  })
+
+  it('stops after the current song, with the next one lined up', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList(list, 0)
+    engine.setStopAfterCurrent(true)
+    audios[0].fire('ended')
+    expect(engine.getState()).toMatchObject({ playing: false, stopAfterCurrent: false })
+    expect(engine.getState().current?.id).toBe('2')
+  })
+
+  it('fades out, pauses and restores the level', () => {
+    const { engine, audios } = newEngine()
+    engine.playTrackList(list, 0)
+    engine.fadeOutAndPause(1000)
+    vi.advanceTimersByTime(500)
+    expect(audios[0].volume).toBeGreaterThan(0.3)
+    expect(audios[0].volume).toBeLessThan(0.7)
+    vi.advanceTimersByTime(600)
+    expect(engine.getState().playing).toBe(false)
+    expect(audios[0].volume).toBe(1)
   })
 })

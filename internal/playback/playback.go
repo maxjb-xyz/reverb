@@ -65,6 +65,10 @@ type DeviceInfo struct {
 type Track struct {
 	core.Track
 	ArtistExternalID string `json:"artistExternalId,omitempty"`
+	// Queued marks a track the listener queued; see Queue.
+	Queued bool `json:"queued,omitempty"`
+	// Pos is the track's place in the list the queue was started from.
+	Pos *int `json:"pos,omitempty"`
 }
 
 // State is what the active device last reported.
@@ -97,7 +101,7 @@ type Session struct {
 // Command is a remote control action for the active device.
 type Command struct {
 	Action string `json:"action"`
-	// playTracks
+	// playTracks, playNext, addToQueue
 	Tracks  []Track         `json:"tracks,omitempty"`
 	Context json.RawMessage `json:"context,omitempty"`
 	// playTracks (start index), jumpTo, removeAt
@@ -121,6 +125,7 @@ var commandActions = map[string]bool{
 	"play": true, "pause": true, "toggle": true, "next": true, "prev": true,
 	"seek": true, "setVolume": true, "toggleShuffle": true, "cycleRepeat": true,
 	"jumpTo": true, "playTracks": true, "enqueue": true, "removeAt": true, "moveItem": true,
+	"playNext": true, "addToQueue": true, "clearQueued": true,
 }
 
 // Transfer moves playback to DeviceID. Play says whether to start playing
@@ -197,6 +202,10 @@ func sanitizeCommand(c *Command) bool {
 	switch c.Action {
 	case "playTracks":
 		if len(c.Tracks) == 0 || c.Index < 0 || c.Index >= len(c.Tracks) {
+			return false
+		}
+	case "playNext", "addToQueue":
+		if len(c.Tracks) == 0 {
 			return false
 		}
 	case "enqueue":

@@ -3,22 +3,25 @@ import { loadPlaybackPrefs, savePlaybackPrefs } from './playbackPrefs'
 
 beforeEach(() => localStorage.clear())
 
+const defaults = { crossfadeMs: 0, normalize: true, autoplay: true, quality: 'original', offlineQuality: 'original' }
+
 describe('playbackPrefs', () => {
-  it('defaults to no crossfade', () => {
-    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 0 })
+  it('defaults to full quality, even loudness and no crossfade', () => {
+    expect(loadPlaybackPrefs()).toEqual(defaults)
   })
 
   it('round-trips through localStorage', () => {
-    savePlaybackPrefs({ crossfadeMs: 6000 })
-    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 6000 })
+    const prefs = { crossfadeMs: 6000, normalize: false, autoplay: false, quality: 'low', offlineQuality: 'normal' } as const
+    savePlaybackPrefs(prefs)
+    expect(loadPlaybackPrefs()).toEqual(prefs)
   })
 
   it('ignores garbage and out-of-range values', () => {
     localStorage.setItem('reverb.playback.v1', '{not json')
-    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 0 })
+    expect(loadPlaybackPrefs()).toEqual(defaults)
     localStorage.setItem('reverb.playback.v1', JSON.stringify({ crossfadeMs: 99_000 }))
-    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 12_000 })
-    localStorage.setItem('reverb.playback.v1', JSON.stringify({ crossfadeMs: 'x' }))
-    expect(loadPlaybackPrefs()).toEqual({ crossfadeMs: 0 })
+    expect(loadPlaybackPrefs()).toEqual({ ...defaults, crossfadeMs: 12_000 })
+    localStorage.setItem('reverb.playback.v1', JSON.stringify({ crossfadeMs: 'x', quality: 'toString', normalize: 1 }))
+    expect(loadPlaybackPrefs()).toEqual(defaults)
   })
 })
