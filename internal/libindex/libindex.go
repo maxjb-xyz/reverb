@@ -80,6 +80,9 @@ type Service struct {
 	running bool
 	lastAt  int64
 	lastErr string
+	// The library server's own view, from libraryMoved.
+	scan    core.ScanStatus
+	scanned int64 // the server's song count when the index was last built; -1 unknown
 }
 
 // New constructs a Service over the app database.
@@ -98,7 +101,7 @@ func New(sqldb *sql.DB, live Live, now func() time.Time, opt Options) *Service {
 	if opt.BatchPerRun <= 0 {
 		opt.BatchPerRun = 500
 	}
-	return &Service{sqldb: sqldb, q: db.New(sqldb), live: live, now: now, opt: opt, sleep: sleepCtx, kick: make(chan struct{}, 1)}
+	return &Service{sqldb: sqldb, q: db.New(sqldb), live: live, now: now, opt: opt, sleep: sleepCtx, kick: make(chan struct{}, 1), scanned: -1}
 }
 
 // Kick asks the background loop (see Start) to run soon, e.g. after the
@@ -192,6 +195,14 @@ func (s *Service) rebuild(ctx context.Context) error {
 		return ErrNoWalker
 	}
 	epoch := s.now().UnixNano()
+	// Taken before the walk: songs added while it runs change the count again.
+	count := int64(-1)
+	if st, err := lib.ScanStatus(ctx); err == nil {
+		count = int64(st.Count)
+		s.mu.Lock()
+		s.scan = st
+		s.mu.Unlock()
+	}
 	seen := 0
 	err := walker.WalkTracks(ctx, func(batch []library.IndexedTrack) error {
 		seen += len(batch)
@@ -205,6 +216,9 @@ func (s *Service) rebuild(ctx context.Context) error {
 		// transient server problem than everything being deleted. Keep the index.
 		if c, err := s.q.CountLibraryIndex(ctx); err == nil && c.Tracks > 0 {
 			log.Printf("libindex: library walk returned no tracks; keeping the existing %d-track index", c.Tracks)
+			s.mu.Lock()
+			s.scanned = count
+			s.mu.Unlock()
 			return nil
 		}
 	}
@@ -216,6 +230,7 @@ func (s *Service) rebuild(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.lastAt = s.now().Unix()
+	s.scanned = count
 	s.mu.Unlock()
 	log.Printf("libindex: indexed %d library tracks", seen)
 	return nil
@@ -405,6 +420,38 @@ func (s *Service) Similar(ctx context.Context, artistKey string) ([]SimilarArtis
 	return out, nil
 }
 
+// libraryMoved asks the library server for its song count and reports whether
+// the index is behind it. It covers what no event announces: the server's first
+// scan after an install, and music copied into the folder by hand.
+func (s *Service) libraryMoved(ctx context.Context) bool {
+	lib, _ := s.live()
+	if lib == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := lib.ScanStatus(ctx)
+	if err != nil {
+		return false // not serving yet, or gone: the next look tells
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scan = st
+	if int64(st.Count) == s.scanned {
+		return false
+	}
+	// Mid-scan the count keeps moving. Show what there is once, then wait for
+	// the end.
+	return !st.Scanning || (s.scanned <= 0 && st.Count > 0)
+}
+
+// How often to compare the index with the library server: often until the first
+// songs are in, then now and then.
+const (
+	watchEvery     = 5 * time.Second
+	watchSettledIn = 12 // looks skipped once there are songs: one a minute
+)
+
 // Start runs the index in the background: once shortly after boot, again
 // (debounced) whenever the library changes, and on a fixed interval so the
 // similarity map keeps filling in. libraryChanged may be nil.
@@ -419,6 +466,9 @@ func (s *Service) Start(ctx context.Context, libraryChanged <-chan struct{}, ini
 		defer timer.Stop()
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
+		watch := time.NewTicker(watchEvery)
+		defer watch.Stop()
+		looks := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -429,6 +479,17 @@ func (s *Service) Start(ctx context.Context, libraryChanged <-chan struct{}, ini
 				run()
 			case <-s.kick:
 				run()
+			case <-watch.C:
+				looks++
+				s.mu.Lock()
+				settled := s.scanned > 0
+				s.mu.Unlock()
+				if settled && looks%watchSettledIn != 0 {
+					continue
+				}
+				if s.libraryMoved(ctx) {
+					run()
+				}
 			case _, ok := <-libraryChanged:
 				if !ok {
 					libraryChanged = nil

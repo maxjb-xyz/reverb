@@ -105,6 +105,10 @@ func (s *Service) awaitingFirstIndex() bool {
 	}
 	s.mu.Lock()
 	running, done := s.running, s.lastAt != 0 || s.lastErr != ""
+	// The server has songs, or is looking for them, that aren't here yet.
+	if s.scan.Scanning || s.scan.Count > 0 {
+		done = false
+	}
 	s.mu.Unlock()
 	if done && !running {
 		return false

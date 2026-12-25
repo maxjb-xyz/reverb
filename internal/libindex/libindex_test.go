@@ -18,7 +18,10 @@ type fakeLib struct {
 	library.LibraryAdapter
 	batches [][]library.IndexedTrack
 	err     error
+	scan    core.ScanStatus
 }
+
+func (f *fakeLib) ScanStatus(context.Context) (core.ScanStatus, error) { return f.scan, nil }
 
 func (f *fakeLib) WalkTracks(_ context.Context, fn func([]library.IndexedTrack) error) error {
 	for _, b := range f.batches {

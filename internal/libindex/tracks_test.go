@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maxjb-xyz/reverb/internal/core"
 	"github.com/maxjb-xyz/reverb/internal/library"
 )
 
@@ -56,5 +57,46 @@ func TestTracks_SortFilterPage(t *testing.T) {
 	}
 	if p, _ := e.svc.Tracks(ctx, TrackQuery{Sort: "random"}); len(p.Tracks) != 3 {
 		t.Errorf("random = %d songs", len(p.Tracks))
+	}
+}
+
+// A new install indexes before the server has scanned anything: the list must
+// say it isn't ready and fill in once the songs are there.
+func TestIndexFollowsTheServersScan(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	lib := e.lib
+	lib.scan = core.ScanStatus{Scanning: true}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.svc.libraryMoved(ctx) {
+		t.Fatal("nothing found yet: no reason to index")
+	}
+	if p, err := e.svc.Tracks(ctx, TrackQuery{}); err != nil || !p.Indexing {
+		t.Fatalf("while scanning: %+v %v", p, err)
+	}
+
+	lib.batches = [][]library.IndexedTrack{{tr("1", "One", "A", 2000)}}
+	lib.scan.Count = 1
+	if !e.svc.libraryMoved(ctx) {
+		t.Fatal("the first songs should be shown before the scan ends")
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lib.scan.Count = 5
+	if e.svc.libraryMoved(ctx) {
+		t.Fatal("mid-scan, wait for the end")
+	}
+	lib.scan.Scanning = false
+	if !e.svc.libraryMoved(ctx) {
+		t.Fatal("the finished scan found more songs")
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.svc.libraryMoved(ctx) {
+		t.Fatal("up to date")
 	}
 }
