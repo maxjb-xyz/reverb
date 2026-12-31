@@ -72,7 +72,10 @@ func (a *Adapter) Name() string { return "spotify" }
 
 func (a *Adapter) ConfigSchema() registry.ConfigSchema {
 	return registry.ConfigSchema{Fields: []registry.ConfigField{
-		{Key: "client_id", Label: "Client ID", Type: "string", Required: true},
+		{
+			Key: "client_id", Label: "Client ID", Type: "string", Required: true,
+			Help: "Used for Spotify search and playlist imports. REVERB_SPOTIFY_CLIENT_ID overrides this value.",
+		},
 		{Key: "client_secret", Label: "Client Secret", Type: "string", Required: true, Secret: true},
 	}}
 }

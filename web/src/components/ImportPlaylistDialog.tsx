@@ -6,6 +6,7 @@ import { Segmented } from './ui/Segmented'
 import { importPlaylist } from '../lib/syncedPlaylistApi'
 import { importPlaylistOnce } from '../lib/libraryApi'
 import { useAuthStore } from '../lib/authStore'
+import { ApiError } from '../lib/api'
 
 interface ImportPlaylistDialogProps {
   open: boolean
@@ -14,6 +15,18 @@ interface ImportPlaylistDialogProps {
 }
 
 const FOCUSABLE = 'button, [href], input, [tabindex]:not([tabindex="-1"])'
+
+function importErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = typeof error.body?.error === 'string' ? error.body.error : ''
+    if (/premium subscription required.*owner of the app/i.test(message)) {
+      return 'Spotify requires the owner of this Developer app to have an active Premium subscription. Confirm the app credentials belong to that account; after a subscription change, access may take a few hours to update.'
+    }
+    if (message) return message
+    return `Couldn't import the playlist (server returned ${error.status}). Check that the playlist is public and try again.`
+  }
+  return error instanceof Error ? error.message : "Couldn't import — is the playlist public?"
+}
 
 export function ImportPlaylistDialog({ open, onClose, initialURL = '' }: ImportPlaylistDialogProps) {
   const navigate = useNavigate()
@@ -99,7 +112,7 @@ export function ImportPlaylistDialog({ open, onClose, initialURL = '' }: ImportP
         navigate(`/playlist/${detail.id}`)
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't import — is the playlist public?")
+      setError(importErrorMessage(e))
       setBusy(false)
     }
   }

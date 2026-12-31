@@ -41,7 +41,9 @@ var ErrNotEditable = errors.New("playlist is not editable")
 // ErrSpotifyNotConfigured is returned by Import, ImportOnce, and Sync when no
 // Spotify PlaylistSource has been configured. Managed-playlist operations
 // (CreateManaged, List, Detail, AddTrack, RemoveTrack) work without Spotify.
-var ErrSpotifyNotConfigured = errors.New("spotify is not configured")
+var ErrSpotifyNotConfigured = errors.New(
+	"Spotify playlist import and sync require an enabled Spotify search provider. Add Spotify under Settings > Providers > Search; spotDL credentials only configure downloads",
+)
 
 // ErrNotFound is returned when a requested playlist ID does not exist in the store.
 var ErrNotFound = errors.New("playlist not found")

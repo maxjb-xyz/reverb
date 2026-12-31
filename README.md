@@ -90,6 +90,12 @@ To use an existing music folder, pin a version, or configure Spotify, download
 the keyless **Deezer** search adapter in Settings after setup. Full deployment,
 backup, and reverse-proxy guidance is in [docs/deployment.md](docs/deployment.md).
 
+Spotify playlist imports require an enabled **Spotify search provider** under
+**Settings → Providers → Search**. Spotify credentials configured on the spotDL
+downloader are only used for downloads and do not enable search or playlist
+imports. The Spotify environment variables supply credentials to both adapters;
+they do not create or enable the Spotify search provider.
+
 ## Library backends
 
 By default Reverb runs a **bundled music server** (Navidrome) inside the same
@@ -122,8 +128,8 @@ Reverb is configured by flags, environment variables, and the in-app Settings UI
 | `REVERB_DOWNLOAD_DIR` | Directory spotDL downloads into **and** the folder the bundled Navidrome serves. The Docker image defaults this to `/music` |
 | `REVERB_DOWNLOAD_WORKERS` | Concurrent spotDL jobs; defaults to `2`, accepts `1`–`4`. This improves batch throughput, not a single track's transfer rate. |
 | `REVERB_ADMIN_PASSWORD` | Seed the admin password on first run only (ignored once setup is complete). **Unset it after first boot.** |
-| `REVERB_SPOTIFY_CLIENT_ID` | Spotify app Client ID (alternative to setting it in the Settings UI) |
-| `REVERB_SPOTIFY_CLIENT_SECRET` | Spotify search adapter Client Secret (overrides stored config) |
+| `REVERB_SPOTIFY_CLIENT_ID` | Spotify app Client ID for Spotify search and spotDL (overrides the UI value) |
+| `REVERB_SPOTIFY_CLIENT_SECRET` | Spotify app Client Secret for Spotify search and spotDL (overrides stored config) |
 | `REVERB_ELEVENLABS_API_KEY` | ElevenLabs key for the DJ voice provider (overrides stored config) |
 | `REVERB_ANTHROPIC_API_KEY` | Anthropic key for the Claude DJ writer provider (overrides stored config) |
 | `REVERB_PYTHON` | Python used to set up the built-in DJ voice (default `python3`) |

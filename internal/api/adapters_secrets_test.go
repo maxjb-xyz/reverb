@@ -13,6 +13,21 @@ func schema() registry.ConfigSchema {
 	}}
 }
 
+func TestOverlaySpotifyEnvCredentials(t *testing.T) {
+	t.Setenv("REVERB_SPOTIFY_CLIENT_ID", "env-client-id")
+	t.Setenv("REVERB_SPOTIFY_CLIENT_SECRET", "env-client-secret")
+
+	cfg := map[string]any{}
+	overlayEnvSecrets("spotify", cfg)
+
+	if cfg["client_id"] != "env-client-id" {
+		t.Fatalf("client_id env override = %v, want env-client-id", cfg["client_id"])
+	}
+	if cfg["client_secret"] != "env-client-secret" {
+		t.Fatalf("client_secret env override = %v, want env-client-secret", cfg["client_secret"])
+	}
+}
+
 func TestRedactConfigHidesSecretValueEmitsIsSet(t *testing.T) {
 	out := redactConfig(schema(), map[string]any{"client_id": "abc", "client_secret": "shh"})
 	if out["client_id"] != "abc" {
