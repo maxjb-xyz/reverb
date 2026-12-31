@@ -477,6 +477,10 @@ func TestImportSpotifyNotConfiguredReturns503(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503: %s", rec.Code, rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), "enabled Spotify search provider") ||
+		!strings.Contains(rec.Body.String(), "spotDL credentials only configure downloads") {
+		t.Fatalf("error should explain how to enable Spotify playlist import: %s", rec.Body.String())
+	}
 }
 
 // TestImportOnceSpotifyNotConfiguredReturns503 asserts that ImportOnce returns
@@ -493,6 +497,10 @@ func TestImportOnceSpotifyNotConfiguredReturns503(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "enabled Spotify search provider") ||
+		!strings.Contains(rec.Body.String(), "spotDL credentials only configure downloads") {
+		t.Fatalf("error should explain how to enable Spotify playlist import: %s", rec.Body.String())
 	}
 }
 

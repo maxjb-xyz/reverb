@@ -123,8 +123,8 @@ func BuildLibraryAdapter(
 }
 
 // BuildSearchSources instantiates every ENABLED adapter_instance of type
-// "search" from the registry, applying REVERB_SPOTIFY_CLIENT_SECRET onto the
-// spotify config_json just before Init (env wins; never sent to the browser).
+// "search" from the registry, applying Spotify credential env overrides just
+// before Init (env wins; never sent to the browser).
 // instances are already ordered by (type, priority) from ListAdapterInstances.
 func BuildSearchSources(reg *registry.Registry, instances []db.AdapterInstance, getenv func(string) string) []search.SearchSource {
 	out := []search.SearchSource{}
@@ -151,8 +151,11 @@ func BuildSearchSources(reg *registry.Registry, instances []db.AdapterInstance, 
 				continue
 			}
 		}
-		// Env secret override (Spotify) — env wins for client_secret before Init.
+		// Env overrides (Spotify) — env wins before Init.
 		if inst.Name == "spotify" {
+			if id := getenv("REVERB_SPOTIFY_CLIENT_ID"); id != "" {
+				cfg["client_id"] = id
+			}
 			if sec := getenv("REVERB_SPOTIFY_CLIENT_SECRET"); sec != "" {
 				cfg["client_secret"] = sec
 			}

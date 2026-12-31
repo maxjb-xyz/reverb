@@ -110,7 +110,10 @@ func (a *Adapter) ConfigSchema() registry.ConfigSchema {
 	return registry.ConfigSchema{Fields: []registry.ConfigField{
 		{Key: "output_dir", Label: "Output directory", Type: "string", Required: true},
 		{Key: "binary_path", Label: "spotDL binary path", Type: "string", Required: false},
-		{Key: "client_id", Label: "Spotify Client ID", Type: "string", Required: false},
+		{
+			Key: "client_id", Label: "Spotify Client ID", Type: "string", Required: false,
+			Help: "Optional credentials for spotDL downloads only. Playlist imports require Spotify enabled under Settings > Providers > Search.",
+		},
 		{Key: "client_secret", Label: "Spotify Client Secret", Type: "string", Required: false, Secret: true},
 		{
 			Key: "youtube_cookies", Label: "YouTube cookies (Netscape format) — optional",

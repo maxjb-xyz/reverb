@@ -37,26 +37,29 @@ func (s *stubFailSource) Init(_ map[string]any) error { return errors.New("init 
 // compile-time assertion: BuildSearchSources returns the aggregator's expected input type.
 var _ []search.SearchSource = BuildSearchSources(nil, nil, nil)
 
-func TestBuildSearchSourcesAppliesEnvSecret(t *testing.T) {
+func TestBuildSearchSourcesAppliesEnvCredentials(t *testing.T) {
 	reg := registry.NewRegistry("search")
 	captured := &stubSource{}
 	reg.Register("spotify", func() registry.Plugin { return captured })
 
 	instances := []db.AdapterInstance{{
 		ID: "s1", Type: "search", Name: "spotify", Enabled: 1, Priority: 0,
-		ConfigJson: `{"client_id":"cid","client_secret":"file-secret"}`,
+		ConfigJson: `{"client_secret":"file-secret"}`,
 	}}
-	env := map[string]string{"REVERB_SPOTIFY_CLIENT_SECRET": "env-secret"}
+	env := map[string]string{
+		"REVERB_SPOTIFY_CLIENT_ID":     "env-cid",
+		"REVERB_SPOTIFY_CLIENT_SECRET": "env-secret",
+	}
 
 	got := BuildSearchSources(reg, instances, func(k string) string { return env[k] })
 	if len(got) != 1 {
 		t.Fatalf("want 1 source, got %d", len(got))
 	}
+	if captured.got["client_id"] != "env-cid" {
+		t.Fatalf("client_id env override not applied: %v", captured.got["client_id"])
+	}
 	if captured.got["client_secret"] != "env-secret" {
 		t.Fatalf("env override not applied: %v", captured.got["client_secret"])
-	}
-	if captured.got["client_id"] != "cid" {
-		t.Fatalf("client_id not parsed: %v", captured.got["client_id"])
 	}
 }
 

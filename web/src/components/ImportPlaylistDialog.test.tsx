@@ -30,6 +30,7 @@ vi.mock('../lib/authStore', () => ({
 import { importPlaylist } from '../lib/syncedPlaylistApi'
 import { importPlaylistOnce } from '../lib/libraryApi'
 import { useAuthStore } from '../lib/authStore'
+import { ApiError } from '../lib/api'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -187,6 +188,42 @@ describe('ImportPlaylistDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/playlist not found or private/i)
     expect(mockNavigate).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('shows the server setup guidance when Spotify search is not configured', async () => {
+    vi.mocked(importPlaylist).mockRejectedValue(new ApiError(
+      'POST',
+      '/playlists/import-synced',
+      503,
+      { error: 'Spotify playlist import and sync require an enabled Spotify search provider. Add Spotify under Settings > Providers > Search; spotDL credentials only configure downloads' },
+    ))
+
+    render(wrap(<ImportPlaylistDialog open onClose={vi.fn()} />))
+    fireEvent.change(screen.getByLabelText(/playlist url/i), {
+      target: { value: 'https://open.spotify.com/playlist/not-configured' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^import$/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/add spotify under settings > providers > search/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/spotdl credentials only configure downloads/i)
+  })
+
+  it('explains Spotify Developer app Premium requirements on playlist import failure', async () => {
+    vi.mocked(importPlaylist).mockRejectedValue(new ApiError(
+      'POST',
+      '/playlists/import-synced',
+      422,
+      { error: 'spotify GET /playlists/id: HTTP 403: Active premium subscription required for the owner of the app.' },
+    ))
+
+    render(wrap(<ImportPlaylistDialog open onClose={vi.fn()} />))
+    fireEvent.change(screen.getByLabelText(/playlist url/i), {
+      target: { value: 'https://open.spotify.com/playlist/premium-required' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^import$/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/owner of this Developer app.*active Premium subscription/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/may take a few hours to update/i)
   })
 
   it('shows busy state while request is in-flight and disables Import', async () => {
