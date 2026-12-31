@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/maxjb-xyz/reverb/internal/core"
+	"github.com/maxjb-xyz/reverb/internal/registry"
 	"github.com/maxjb-xyz/reverb/internal/search"
 )
 
@@ -59,15 +60,26 @@ func TestAdapterIdentityAndSchema(t *testing.T) {
 	if a.Type() != "search" || a.Name() != "spotify" {
 		t.Fatalf("identity: %q/%q", a.Type(), a.Name())
 	}
-	secret := map[string]bool{}
+	fields := map[string]registry.ConfigField{}
 	for _, f := range a.ConfigSchema().Fields {
-		secret[f.Key] = f.Secret
+		fields[f.Key] = f
 	}
-	if _, ok := secret["client_id"]; !ok {
+	clientID, ok := fields["client_id"]
+	if !ok {
 		t.Error("schema missing client_id")
+	} else if clientID.Required {
+		t.Error("client_id should be optional when supplied through the environment")
 	}
-	if s, ok := secret["client_secret"]; !ok || !s {
-		t.Error("client_secret missing or not marked secret")
+	clientSecret, ok := fields["client_secret"]
+	if !ok {
+		t.Error("schema missing client_secret")
+	} else {
+		if !clientSecret.Secret {
+			t.Error("client_secret should be marked secret")
+		}
+		if clientSecret.Required {
+			t.Error("client_secret should be optional when supplied through the environment")
+		}
 	}
 }
 
